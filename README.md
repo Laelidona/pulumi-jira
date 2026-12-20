@@ -96,3 +96,21 @@ make sdk            # regenerate sdk/python (CI fails if it is stale)
 ```
 
 Tests run against an in-memory fake of the documented endpoints. They have not yet run against a real Jira site.
+
+## Test service account
+
+Acceptance tests run as an Atlassian service account on a separate test site, never on a production site.
+Atlassian has no public API to create a service account or its token, so that part is done in Atlassian Administration. The scripts do the rest:
+
+```bash
+scripts/test-account-setup.sh https://<test-site>.atlassian.net
+```
+
+It refuses protected sites (`velmios.atlassian.net`, plus `PULUMI_JIRA_PROTECTED_SITES`) and looks up the cloud id. It then prints the admin steps, roles and token scopes, and stores the token in the macOS Keychain (service `pulumi-jira-test`). The Keychain prompts for the token itself. Last, it writes the non-secret settings to `~/.config/pulumi-jira/test.env` and runs the check.
+
+```bash
+scripts/test-account-check.sh
+```
+
+Read-only (GET calls). It checks that the token is accepted through `api.atlassian.com`, that the account is a Jira administrator and a JSM agent, and that the Forms and Automation APIs answer. Service account tokens are scoped, so run the provider with `JIRA_USE_API_GATEWAY=true`. The Automation API documents no token scopes: if its check fails, `AutomationRule` cannot be tested with this account.
+
