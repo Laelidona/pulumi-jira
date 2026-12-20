@@ -79,6 +79,7 @@ type Config struct {
 
 	client *jira.Client
 	cloud  *cloudInfo
+	site   string
 }
 
 // cloudInfo lazily resolves the site's cloud id, shared by every copy of Config.
@@ -86,6 +87,29 @@ type cloudInfo struct {
 	mu      sync.Mutex
 	id      string
 	gateway string
+	// checked is set once id is known to belong to siteUrl.
+	checked bool
+}
+
+// resolve returns the site's cloud id. A configured id is checked against the site's
+// tenant_info once: calls through the gateway go to the cloud id and never to the site
+// URL, so a stale id would silently target another site.
+func (ci *cloudInfo) resolve(ctx context.Context, c *jira.Client, site string) (string, error) {
+	ci.mu.Lock()
+	defer ci.mu.Unlock()
+	if ci.checked {
+		return ci.id, nil
+	}
+	// tenant_info is public, so this works before the token is accepted.
+	actual, err := c.SiteCloudID(ctx, site)
+	if err != nil {
+		return "", fmt.Errorf("resolve the cloud id of %s: %w", site, err)
+	}
+	if ci.id != "" && ci.id != actual {
+		return "", fmt.Errorf("cloudId %s is not the cloud id of %s (%s): fix jira:cloudId or JIRA_CLOUD_ID", ci.id, site, actual)
+	}
+	ci.id, ci.checked = actual, true
+	return ci.id, nil
 }
 
 // Annotate documents the configuration.
@@ -93,7 +117,7 @@ func (c *Config) Annotate(a infer.Annotator) {
 	a.Describe(&c.SiteURL, "Jira Cloud site URL, for example https://example.atlassian.net. Falls back to JIRA_SITE_URL.")
 	a.Describe(&c.Email, "Atlassian account email that owns the API token. Falls back to JIRA_EMAIL.")
 	a.Describe(&c.APIToken, "Atlassian API token. Falls back to JIRA_API_TOKEN.")
-	a.Describe(&c.CloudID, "Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.")
+	a.Describe(&c.CloudID, "Site cloud id, used by useApiGateway, FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID. Read from the site's public /_edge/tenant_info, which a configured value must match.")
 	a.Describe(&c.APIGatewayURL, "Atlassian API gateway, used by the Forms and Automation APIs and by useApiGateway. Defaults to https://api.atlassian.com.")
 	a.Describe(&c.UseAPIGateway, "Send Jira and JSM calls through <apiGatewayUrl>/ex/jira/<cloudId> instead of the site URL. Required for scoped API tokens, such as service account tokens. Falls back to JIRA_USE_API_GATEWAY=true.")
 }
@@ -107,37 +131,25 @@ func (c *Config) Configure(ctx context.Context) error {
 		return errors.New("jira: siteUrl, email and apiToken are required (config or JIRA_SITE_URL, JIRA_EMAIL, JIRA_API_TOKEN)")
 	}
 	c.client = jira.New(site, email, token, "pulumi-jira/"+Version)
+	c.site = c.client.BaseURL
 	gateway := valueOrEnv(c.APIGatewayURL, "JIRA_API_GATEWAY_URL")
 	if gateway == "" {
 		gateway = "https://api.atlassian.com"
 	}
 	c.cloud = &cloudInfo{id: valueOrEnv(c.CloudID, "JIRA_CLOUD_ID"), gateway: strings.TrimRight(gateway, "/")}
 	if c.UseAPIGateway != nil && *c.UseAPIGateway || os.Getenv("JIRA_USE_API_GATEWAY") == "true" {
-		if c.cloud.id == "" {
-			// tenant_info is public, so this works before the token is accepted.
-			id, err := c.client.CloudID(ctx)
-			if err != nil {
-				return fmt.Errorf("jira: resolve cloud id for useApiGateway (set jira:cloudId to skip this): %w", err)
-			}
-			c.cloud.id = id
+		id, err := c.cloud.resolve(ctx, c.client, c.site)
+		if err != nil {
+			return fmt.Errorf("jira: useApiGateway: %w", err)
 		}
-		c.client.BaseURL = c.cloud.gateway + "/ex/jira/" + url.PathEscape(c.cloud.id)
+		c.client.BaseURL = c.cloud.gateway + "/ex/jira/" + url.PathEscape(id)
 	}
 	return nil
 }
 
 func cloudID(ctx context.Context) (string, error) {
 	cfg := infer.GetConfig[Config](ctx)
-	cfg.cloud.mu.Lock()
-	defer cfg.cloud.mu.Unlock()
-	if cfg.cloud.id == "" {
-		id, err := cfg.client.CloudID(ctx)
-		if err != nil {
-			return "", fmt.Errorf("resolve cloud id (set jira:cloudId to skip this): %w", err)
-		}
-		cfg.cloud.id = id
-	}
-	return cfg.cloud.id, nil
+	return cfg.cloud.resolve(ctx, cfg.client, cfg.site)
 }
 
 // formsBase is the Forms REST API base for this site.

@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	p "github.com/pulumi/pulumi-go-provider"
 	"github.com/pulumi/pulumi-go-provider/infer"
 
 	"github.com/Laelidona/pulumi-jira/internal/jira"
@@ -83,24 +83,54 @@ func (r *Priority) Annotate(a infer.Annotator) {
 // Annotate documents the inputs.
 func (a *PriorityArgs) Annotate(an infer.Annotator) {
 	an.Describe(&a.StatusColor, "Hex colour, for example #FF5630.")
-	an.Describe(&a.AvatarID, "Priority icon avatar id. When unset, Jira's built-in medium priority icon is used (Jira requires an icon).")
+	an.Describe(&a.AvatarID, "Priority icon avatar id. When unset, Jira's built-in medium priority icon is used (Jira requires an icon), or the first system priority avatar if Jira no longer accepts icon URLs.")
 }
 
 // defaultPriorityIcon is Jira's built-in medium priority icon, sent when avatarId is unset.
+// Atlassian announced the end of iconUrl; when Jira rejects it, the provider falls back
+// to the first system priority avatar.
 const defaultPriorityIcon = "/images/icons/priorities/medium.svg"
 
-func priorityBody(a PriorityArgs) map[string]any {
+func priorityBody(a PriorityArgs, prev *PriorityArgs) map[string]any {
 	b := map[string]any{"name": a.Name, "statusColor": a.StatusColor}
-	if a.Description != nil {
-		b["description"] = *a.Description
+	if prev == nil {
+		prev = &PriorityArgs{}
 	}
+	setOpt(b, "description", a.Description, prev.Description, "")
 	if a.AvatarID != nil {
 		b["avatarId"] = *a.AvatarID
-	} else {
-		// Jira requires an icon: either an avatar or an icon URL. Use the built-in one.
+	} else if prev.AvatarID != nil || prev.Name == "" {
+		// Jira requires an icon at creation, and one in place of a removed avatar.
 		b["iconUrl"] = defaultPriorityIcon
 	}
 	return b
+}
+
+// sendPriority sends a priority body. If Jira refuses the default iconUrl, it retries
+// with the first system priority avatar.
+func sendPriority(ctx context.Context, method, path string, body map[string]any, out any) error {
+	c := client(ctx)
+	err := c.Do(ctx, method, path, nil, body, out)
+	var apiErr *jira.APIError
+	if _, usesIcon := body["iconUrl"]; !usesIcon || !errors.As(err, &apiErr) || apiErr.Status != http.StatusBadRequest ||
+		!strings.Contains(strings.ToLower(apiErr.Body), "iconurl") {
+		return err
+	}
+	var avatars struct {
+		System []struct {
+			ID string `json:"id"`
+		} `json:"system"`
+	}
+	if aErr := c.Do(ctx, http.MethodGet, "/avatar/priority/system", nil, nil, &avatars); aErr != nil || len(avatars.System) == 0 {
+		return err
+	}
+	id, convErr := strconv.Atoi(avatars.System[0].ID)
+	if convErr != nil {
+		return err
+	}
+	delete(body, "iconUrl")
+	body["avatarId"] = id
+	return c.Do(ctx, method, path, nil, body, out)
 }
 
 // Create creates the priority.
@@ -112,7 +142,7 @@ func (*Priority) Create(ctx context.Context, req infer.CreateRequest[PriorityArg
 	var out struct {
 		ID string `json:"id"`
 	}
-	if err := client(ctx).Do(ctx, http.MethodPost, "/priority", nil, priorityBody(req.Inputs), &out); err != nil {
+	if err := sendPriority(ctx, http.MethodPost, "/priority", priorityBody(req.Inputs, nil), &out); err != nil {
 		return infer.CreateResponse[PriorityState]{}, err
 	}
 	return infer.CreateResponse[PriorityState]{ID: out.ID, Output: state}, nil
@@ -151,7 +181,7 @@ func (*Priority) Update(ctx context.Context, req infer.UpdateRequest[PriorityArg
 	if req.DryRun {
 		return infer.UpdateResponse[PriorityState]{Output: state}, nil
 	}
-	err := client(ctx).Do(ctx, http.MethodPut, "/priority/"+url.PathEscape(req.ID), nil, priorityBody(req.Inputs), nil)
+	err := sendPriority(ctx, http.MethodPut, "/priority/"+url.PathEscape(req.ID), priorityBody(req.Inputs, &req.State.PriorityArgs), nil)
 	return infer.UpdateResponse[PriorityState]{Output: state}, err
 }
 
@@ -242,31 +272,39 @@ func (a *ScreenSchemeArgs) Annotate(an infer.Annotator) {
 	an.Describe(&a.DefaultScreenID, "Screen used for any operation without its own screen.")
 }
 
-func (a ScreenSchemeArgs) screens(numeric bool) (map[string]any, error) {
+// screens is the screens object of a create (prev nil, numbers) or an update (strings,
+// with null for a mapping that was removed: Jira keeps a mapping the update leaves out).
+func (a ScreenSchemeArgs) screens(prev *ScreenSchemeArgs) (map[string]any, error) {
 	out := map[string]any{}
-	for key, v := range map[string]*string{"default": &a.DefaultScreenID, "view": a.ViewScreenID, "edit": a.EditScreenID, "create": a.CreateScreenID} {
-		if v == nil {
-			continue
+	if prev == nil {
+		for key, v := range map[string]*string{"default": &a.DefaultScreenID, "view": a.ViewScreenID, "edit": a.EditScreenID, "create": a.CreateScreenID} {
+			if v == nil {
+				continue
+			}
+			n, err := strconv.ParseInt(*v, 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("%s screen id %q is not numeric", key, *v)
+			}
+			out[key] = n
 		}
-		if !numeric {
-			out[key] = *v
-			continue
-		}
-		n, err := strconv.ParseInt(*v, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("%s screen id %q is not numeric", key, *v)
-		}
-		out[key] = n
+		return out, nil
 	}
+	out["default"] = a.DefaultScreenID
+	setOpt(out, "view", a.ViewScreenID, prev.ViewScreenID, nil)
+	setOpt(out, "edit", a.EditScreenID, prev.EditScreenID, nil)
+	setOpt(out, "create", a.CreateScreenID, prev.CreateScreenID, nil)
 	return out, nil
 }
 
 // Create creates the screen scheme.
 func (*ScreenScheme) Create(ctx context.Context, req infer.CreateRequest[ScreenSchemeArgs]) (infer.CreateResponse[ScreenSchemeState], error) {
 	state := ScreenSchemeState{req.Inputs}
-	screens, err := req.Inputs.screens(true)
-	if err != nil || req.DryRun {
-		return infer.CreateResponse[ScreenSchemeState]{Output: state}, err
+	if req.DryRun {
+		return infer.CreateResponse[ScreenSchemeState]{Output: state}, nil
+	}
+	screens, err := req.Inputs.screens(nil)
+	if err != nil {
+		return infer.CreateResponse[ScreenSchemeState]{}, err
 	}
 	body := map[string]any{"name": req.Inputs.Name, "screens": screens}
 	if req.Inputs.Description != nil {
@@ -325,14 +363,15 @@ func (*ScreenScheme) Read(ctx context.Context, req infer.ReadRequest[ScreenSchem
 // Update changes the screen scheme.
 func (*ScreenScheme) Update(ctx context.Context, req infer.UpdateRequest[ScreenSchemeArgs, ScreenSchemeState]) (infer.UpdateResponse[ScreenSchemeState], error) {
 	state := ScreenSchemeState{req.Inputs}
-	screens, err := req.Inputs.screens(false)
-	if err != nil || req.DryRun {
-		return infer.UpdateResponse[ScreenSchemeState]{Output: state}, err
+	if req.DryRun {
+		return infer.UpdateResponse[ScreenSchemeState]{Output: state}, nil
+	}
+	screens, err := req.Inputs.screens(&req.State.ScreenSchemeArgs)
+	if err != nil {
+		return infer.UpdateResponse[ScreenSchemeState]{}, err
 	}
 	body := map[string]any{"name": req.Inputs.Name, "screens": screens}
-	if req.Inputs.Description != nil {
-		body["description"] = *req.Inputs.Description
-	}
+	setOpt(body, "description", req.Inputs.Description, req.State.Description, "")
 	err = client(ctx).Do(ctx, http.MethodPut, "/screenscheme/"+url.PathEscape(req.ID), nil, body, nil)
 	return infer.UpdateResponse[ScreenSchemeState]{Output: state}, err
 }
@@ -376,15 +415,19 @@ func (a *IssueTypeSchemeArgs) Annotate(an infer.Annotator) {
 	an.Describe(&a.DefaultIssueTypeID, "Must be one of issueTypeIds.")
 }
 
-func issueTypeSchemeDetails(a IssueTypeSchemeArgs) map[string]any {
+func issueTypeSchemeDetails(a IssueTypeSchemeArgs, prev *IssueTypeSchemeArgs) map[string]any {
 	b := map[string]any{"name": a.Name}
-	if a.Description != nil {
-		b["description"] = *a.Description
+	if prev == nil {
+		prev = &IssueTypeSchemeArgs{}
 	}
-	if a.DefaultIssueTypeID != nil {
-		b["defaultIssueTypeId"] = *a.DefaultIssueTypeID
-	}
+	setOpt(b, "description", a.Description, prev.Description, "")
+	setOpt(b, "defaultIssueTypeId", a.DefaultIssueTypeID, prev.DefaultIssueTypeID, nil)
 	return b
+}
+
+// Diff compares issue types as a set: the display order is not managed.
+func (*IssueTypeScheme) Diff(_ context.Context, req infer.DiffRequest[IssueTypeSchemeArgs, IssueTypeSchemeState]) (infer.DiffResponse, error) {
+	return diffResponse(diffInputs(req.State.IssueTypeSchemeArgs, req.Inputs, diffSpec{sets: []string{"issueTypeIds"}}), false), nil
 }
 
 // Create creates the scheme.
@@ -393,7 +436,7 @@ func (*IssueTypeScheme) Create(ctx context.Context, req infer.CreateRequest[Issu
 	if req.DryRun {
 		return infer.CreateResponse[IssueTypeSchemeState]{Output: state}, nil
 	}
-	body := issueTypeSchemeDetails(req.Inputs)
+	body := issueTypeSchemeDetails(req.Inputs, nil)
 	body["issueTypeIds"] = req.Inputs.IssueTypeIDs
 	var out struct {
 		ID string `json:"issueTypeSchemeId"`
@@ -459,7 +502,7 @@ func (*IssueTypeScheme) Update(ctx context.Context, req infer.UpdateRequest[Issu
 			return infer.UpdateResponse[IssueTypeSchemeState]{}, err
 		}
 	}
-	if err := c.Do(ctx, http.MethodPut, base, nil, issueTypeSchemeDetails(req.Inputs), nil); err != nil {
+	if err := c.Do(ctx, http.MethodPut, base, nil, issueTypeSchemeDetails(req.Inputs, &req.State.IssueTypeSchemeArgs), nil); err != nil {
 		return infer.UpdateResponse[IssueTypeSchemeState]{}, err
 	}
 	for _, id := range difference(req.State.IssueTypeIDs, req.Inputs.IssueTypeIDs) {
@@ -528,7 +571,14 @@ func (g PermissionGrant) key() grantKey {
 	return grantKey{g.Permission, g.HolderType, p}
 }
 
-func permissionSchemeBody(a PermissionSchemeArgs) map[string]any {
+// Diff compares grants as a set, so reordering them changes nothing.
+func (*PermissionScheme) Diff(_ context.Context, req infer.DiffRequest[PermissionSchemeArgs, PermissionSchemeState]) (infer.DiffResponse, error) {
+	same := func(a, b any) bool { return sameGrants(a.([]PermissionGrant), b.([]PermissionGrant)) }
+	diff := diffInputs(req.State.PermissionSchemeArgs, req.Inputs, diffSpec{same: map[string]func(a, b any) bool{"permissions": same}})
+	return diffResponse(diff, false), nil
+}
+
+func permissionSchemeBody(a PermissionSchemeArgs, prev *string) map[string]any {
 	grants := make([]map[string]any, 0, len(a.Permissions))
 	for _, g := range a.Permissions {
 		holder := map[string]any{"type": g.HolderType}
@@ -539,9 +589,7 @@ func permissionSchemeBody(a PermissionSchemeArgs) map[string]any {
 		grants = append(grants, map[string]any{"permission": g.Permission, "holder": holder})
 	}
 	b := map[string]any{"name": a.Name, "permissions": grants}
-	if a.Description != nil {
-		b["description"] = *a.Description
-	}
+	setOpt(b, "description", a.Description, prev, "")
 	return b
 }
 
@@ -554,7 +602,7 @@ func (*PermissionScheme) Create(ctx context.Context, req infer.CreateRequest[Per
 	var out struct {
 		ID int64 `json:"id"`
 	}
-	if err := client(ctx).Do(ctx, http.MethodPost, "/permissionscheme", nil, permissionSchemeBody(req.Inputs), &out); err != nil {
+	if err := client(ctx).Do(ctx, http.MethodPost, "/permissionscheme", nil, permissionSchemeBody(req.Inputs, nil), &out); err != nil {
 		return infer.CreateResponse[PermissionSchemeState]{}, err
 	}
 	return infer.CreateResponse[PermissionSchemeState]{ID: strconv.FormatInt(out.ID, 10), Output: state}, nil
@@ -628,7 +676,7 @@ func (*PermissionScheme) Update(ctx context.Context, req infer.UpdateRequest[Per
 	if req.DryRun {
 		return infer.UpdateResponse[PermissionSchemeState]{Output: state}, nil
 	}
-	err := client(ctx).Do(ctx, http.MethodPut, "/permissionscheme/"+url.PathEscape(req.ID), nil, permissionSchemeBody(req.Inputs), nil)
+	err := client(ctx).Do(ctx, http.MethodPut, "/permissionscheme/"+url.PathEscape(req.ID), nil, permissionSchemeBody(req.Inputs, req.State.Description), nil)
 	return infer.UpdateResponse[PermissionSchemeState]{Output: state}, err
 }
 
@@ -782,35 +830,11 @@ func (*CustomFieldContext) Read(ctx context.Context, req infer.ReadRequest[Custo
 // Diff compares lists as sets and replaces the context when its projects change. The
 // replacement deletes first: Jira rejects a second context on the same projects.
 func (*CustomFieldContext) Diff(_ context.Context, req infer.DiffRequest[CustomFieldContextArgs, CustomFieldContextState]) (infer.DiffResponse, error) {
-	diff := map[string]p.PropertyDiff{}
-	old, in := req.State.CustomFieldContextArgs, req.Inputs
-	if old.FieldID != in.FieldID {
-		diff["fieldId"] = p.PropertyDiff{Kind: p.UpdateReplace, InputDiff: true}
-	}
-	if !sameElements(old.ProjectIDs, in.ProjectIDs) {
-		diff["projectIds"] = p.PropertyDiff{Kind: p.UpdateReplace, InputDiff: true}
-	}
-	if old.Name != in.Name {
-		diff["name"] = p.PropertyDiff{Kind: p.Update, InputDiff: true}
-	}
-	if !equalPtr(old.Description, in.Description) {
-		diff["description"] = p.PropertyDiff{Kind: p.Update, InputDiff: true}
-	}
-	if !sameElements(old.IssueTypeIDs, in.IssueTypeIDs) {
-		diff["issueTypeIds"] = p.PropertyDiff{Kind: p.Update, InputDiff: true}
-	}
-	replace := false
-	for _, d := range diff {
-		replace = replace || d.Kind == p.UpdateReplace
-	}
-	return infer.DiffResponse{HasChanges: len(diff) > 0, DetailedDiff: diff, DeleteBeforeReplace: replace}, nil
-}
-
-func equalPtr[T comparable](a, b *T) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
+	diff := diffInputs(req.State.CustomFieldContextArgs, req.Inputs, diffSpec{
+		replace: []string{"fieldId", "projectIds"},
+		sets:    []string{"projectIds", "issueTypeIds"},
+	})
+	return diffResponse(diff, true), nil
 }
 
 // Update changes name and description and adds or removes issue types.
@@ -826,9 +850,7 @@ func (*CustomFieldContext) Update(ctx context.Context, req infer.UpdateRequest[C
 	c := client(ctx)
 	base := "/field/" + url.PathEscape(fieldID) + "/context/" + url.PathEscape(ctxID)
 	details := map[string]any{"name": req.Inputs.Name}
-	if req.Inputs.Description != nil {
-		details["description"] = *req.Inputs.Description
-	}
+	setOpt(details, "description", req.Inputs.Description, req.State.Description, "")
 	if err := c.Do(ctx, http.MethodPut, base, nil, details, nil); err != nil {
 		return infer.UpdateResponse[CustomFieldContextState]{}, err
 	}

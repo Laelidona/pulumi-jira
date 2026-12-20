@@ -129,9 +129,12 @@ func (a ServiceDeskOrganizationLinkArgs) body() (map[string]any, error) {
 // Create links the organization.
 func (*ServiceDeskOrganizationLink) Create(ctx context.Context, req infer.CreateRequest[ServiceDeskOrganizationLinkArgs]) (infer.CreateResponse[ServiceDeskOrganizationLinkState], error) {
 	state := ServiceDeskOrganizationLinkState{req.Inputs}
+	if req.DryRun {
+		return infer.CreateResponse[ServiceDeskOrganizationLinkState]{Output: state}, nil
+	}
 	body, err := req.Inputs.body()
-	if err != nil || req.DryRun {
-		return infer.CreateResponse[ServiceDeskOrganizationLinkState]{Output: state}, err
+	if err != nil {
+		return infer.CreateResponse[ServiceDeskOrganizationLinkState]{}, err
 	}
 	err = client(ctx).Call(ctx, jira.Request{
 		Base: serviceDeskAPI(ctx), Method: http.MethodPost,
@@ -321,7 +324,7 @@ type FormTemplate struct{}
 
 // FormTemplateArgs are the inputs of a FormTemplate.
 type FormTemplateArgs struct {
-	Project string  `pulumi:"project" provider:"replaceOnChanges"`
+	Project string  `pulumi:"project"`
 	Design  string  `pulumi:"design"`
 	Publish *string `pulumi:"publish,optional"`
 }
@@ -341,7 +344,7 @@ func (r *FormTemplate) Annotate(a infer.Annotator) {
 
 // Annotate documents the inputs.
 func (a *FormTemplateArgs) Annotate(an infer.Annotator) {
-	an.Describe(&a.Project, "Project key or id.")
+	an.Describe(&a.Project, "Project key or id. Prefer the id (project.id). Moving the template to another project replaces it; a key rename or switching between the key and the id of the same project does not.")
 	an.Describe(&a.Design, "Form design as a JSON string (FormDesignRequest: conditions, layout, questions, sections, settings). Export one from an existing form to start.")
 	an.Describe(&a.Publish, "Optional publishing settings as a JSON string (FormPublishing), for example to attach the form to request types on the portal.")
 }
@@ -365,9 +368,12 @@ func (a FormTemplateArgs) body() (map[string]any, error) {
 // Create creates the template.
 func (*FormTemplate) Create(ctx context.Context, req infer.CreateRequest[FormTemplateArgs]) (infer.CreateResponse[FormTemplateState], error) {
 	state := FormTemplateState{FormTemplateArgs: req.Inputs}
+	if req.DryRun {
+		return infer.CreateResponse[FormTemplateState]{Output: state}, nil
+	}
 	body, err := req.Inputs.body()
-	if err != nil || req.DryRun {
-		return infer.CreateResponse[FormTemplateState]{Output: state}, err
+	if err != nil {
+		return infer.CreateResponse[FormTemplateState]{}, err
 	}
 	base, err := formsBase(ctx)
 	if err != nil {
@@ -417,12 +423,26 @@ func (*FormTemplate) Read(ctx context.Context, req infer.ReadRequest[FormTemplat
 	return infer.ReadResponse[FormTemplateArgs, FormTemplateState]{ID: req.ID, Inputs: args, State: FormTemplateState{FormTemplateArgs: args, FormID: formID}}, nil
 }
 
-// Update replaces the template design.
+// Diff replaces the template when it moves to another project, but not when the
+// project reference changes form or follows a key rename.
+func (*FormTemplate) Diff(ctx context.Context, req infer.DiffRequest[FormTemplateArgs, FormTemplateState]) (infer.DiffResponse, error) {
+	diff := diffInputs(req.State.FormTemplateArgs, req.Inputs, diffSpec{replace: []string{"project"}})
+	if err := projectDiff(ctx, diff, req.State.Project, req.Inputs.Project); err != nil {
+		return infer.DiffResponse{}, err
+	}
+	return diffResponse(diff, false), nil
+}
+
+// Update replaces the template design. The id keeps the project reference it was
+// created with, which Jira still resolves after a key rename.
 func (*FormTemplate) Update(ctx context.Context, req infer.UpdateRequest[FormTemplateArgs, FormTemplateState]) (infer.UpdateResponse[FormTemplateState], error) {
 	state := FormTemplateState{FormTemplateArgs: req.Inputs, FormID: req.State.FormID}
+	if req.DryRun {
+		return infer.UpdateResponse[FormTemplateState]{Output: state}, nil
+	}
 	body, err := req.Inputs.body()
-	if err != nil || req.DryRun {
-		return infer.UpdateResponse[FormTemplateState]{Output: state}, err
+	if err != nil {
+		return infer.UpdateResponse[FormTemplateState]{}, err
 	}
 	project, formID, err := splitPair(req.ID, "form template")
 	if err != nil {
@@ -509,9 +529,12 @@ func setRuleState(ctx context.Context, base, uuid, state string) error {
 // Create creates the rule and sets its state.
 func (*AutomationRule) Create(ctx context.Context, req infer.CreateRequest[AutomationRuleArgs]) (infer.CreateResponse[AutomationRuleState], error) {
 	state := AutomationRuleState{req.Inputs}
+	if req.DryRun {
+		return infer.CreateResponse[AutomationRuleState]{Output: state}, nil
+	}
 	rule, err := parseRule(req.Inputs.Rule)
-	if err != nil || req.DryRun {
-		return infer.CreateResponse[AutomationRuleState]{Output: state}, err
+	if err != nil {
+		return infer.CreateResponse[AutomationRuleState]{}, err
 	}
 	base, err := automationBase(ctx)
 	if err != nil {
@@ -524,7 +547,10 @@ func (*AutomationRule) Create(ctx context.Context, req infer.CreateRequest[Autom
 		return infer.CreateResponse[AutomationRuleState]{}, err
 	}
 	if err := setRuleState(ctx, base, out.RuleUUID, ruleState(req.Inputs.Enabled)); err != nil {
-		return infer.CreateResponse[AutomationRuleState]{ID: out.RuleUUID, Output: state}, err
+		// The rule exists: keep it in the state, so the next update finishes it instead
+		// of creating a duplicate.
+		return infer.CreateResponse[AutomationRuleState]{ID: out.RuleUUID, Output: state},
+			infer.ResourceInitFailedError{Reasons: []string{"set the state of automation rule " + out.RuleUUID + ": " + err.Error()}}
 	}
 	return infer.CreateResponse[AutomationRuleState]{ID: out.RuleUUID, Output: state}, nil
 }
@@ -559,12 +585,15 @@ func (*AutomationRule) Read(ctx context.Context, req infer.ReadRequest[Automatio
 	return infer.ReadResponse[AutomationRuleArgs, AutomationRuleState]{ID: req.ID, Inputs: args, State: AutomationRuleState{args}}, nil
 }
 
-// Update replaces the rule and sets its state.
+// Update replaces the rule when it changed and always sets its state.
 func (*AutomationRule) Update(ctx context.Context, req infer.UpdateRequest[AutomationRuleArgs, AutomationRuleState]) (infer.UpdateResponse[AutomationRuleState], error) {
 	state := AutomationRuleState{req.Inputs}
+	if req.DryRun {
+		return infer.UpdateResponse[AutomationRuleState]{Output: state}, nil
+	}
 	rule, err := parseRule(req.Inputs.Rule)
-	if err != nil || req.DryRun {
-		return infer.UpdateResponse[AutomationRuleState]{Output: state}, err
+	if err != nil {
+		return infer.UpdateResponse[AutomationRuleState]{}, err
 	}
 	base, err := automationBase(ctx)
 	if err != nil {
@@ -575,10 +604,10 @@ func (*AutomationRule) Update(ctx context.Context, req infer.UpdateRequest[Autom
 			return infer.UpdateResponse[AutomationRuleState]{}, err
 		}
 	}
-	if ruleState(req.Inputs.Enabled) != ruleState(req.State.Enabled) || req.Inputs.Rule != req.State.Rule {
-		if err := setRuleState(ctx, base, req.ID, ruleState(req.Inputs.Enabled)); err != nil {
-			return infer.UpdateResponse[AutomationRuleState]{}, err
-		}
+	// Always set the state: after a create whose state call failed, the rule may not
+	// be in the state its inputs ask for even when nothing else changed.
+	if err := setRuleState(ctx, base, req.ID, ruleState(req.Inputs.Enabled)); err != nil {
+		return infer.UpdateResponse[AutomationRuleState]{}, err
 	}
 	return infer.UpdateResponse[AutomationRuleState]{Output: state}, nil
 }

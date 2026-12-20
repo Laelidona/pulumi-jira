@@ -290,7 +290,7 @@ func TestPriorityDeleteWaitsForTask(t *testing.T) {
 	for _, n := range fake.taskPolls {
 		polls += n
 	}
-	assert.Equal(t, 2, polls, "polled until COMPLETE")
+	assert.Equal(t, 4, polls, "polled the scheme update task and the delete task until COMPLETE")
 }
 
 func TestIssueTypeSchemeMembership(t *testing.T) {
@@ -486,7 +486,7 @@ func TestAutomationRuleLifecycle(t *testing.T) {
 	assert.Empty(t, fake.rules, "an enabled rule is disabled, then deleted")
 }
 
-func TestCloudIDFromConfigSkipsTenantInfo(t *testing.T) {
+func TestCloudIDFromConfigIsCheckedOnce(t *testing.T) {
 	fake, url := newFakeJira(t)
 	prov, err := New()
 	require.NoError(t, err)
@@ -497,7 +497,8 @@ func TestCloudIDFromConfigSkipsTenantInfo(t *testing.T) {
 		"cloudId": property.New("cloud-1"), "apiGatewayUrl": property.New(url),
 	})}))
 	create(t, server, "AutomationRule", map[string]any{"rule": `{"name":"x"}`})
-	assert.Equal(t, 0, fake.tenantCalls)
+	create(t, server, "AutomationRule", map[string]any{"rule": `{"name":"y"}`})
+	assert.Equal(t, 1, fake.tenantCalls, "the configured cloud id is checked against the site once")
 }
 
 func TestUseAPIGatewayRoutesThroughExJira(t *testing.T) {
@@ -519,6 +520,6 @@ func TestUseAPIGatewayRoutesThroughExJira(t *testing.T) {
 	assert.Equal(t, 0, fake.count("priority"))
 	// JSM API.
 	create(t, server, "ServiceDeskOrganization", map[string]any{"name": "Acme"})
-	// create + scheme list + scheme update + delete + 2 task polls + organization
-	assert.Equal(t, 7, fake.gatewayCalls)
+	// create + scheme list + scheme update + 2 scheme task polls + delete + 2 task polls + organization
+	assert.Equal(t, 9, fake.gatewayCalls)
 }
