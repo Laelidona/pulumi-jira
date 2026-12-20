@@ -1,0 +1,5 @@
+/bin/
+/dist/
+/schema.json
+*.test
+coverage.out

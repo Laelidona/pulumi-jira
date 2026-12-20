@@ -1,0 +1,6 @@
+{
+  "resource": true,
+  "name": "jira",
+  "version": "0.0.1-dev",
+  "server": "github://api.github.com/Laelidona/pulumi-jira"
+}
