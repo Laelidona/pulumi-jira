@@ -103,9 +103,12 @@ Acceptance tests run as an Atlassian service account on a separate test site, ne
 Atlassian has no public API to create a service account or its token, so that part is done in Atlassian Administration. The scripts do the rest. They store everything in one Vault KV secret, with the fields `site`, `email`, `cloudId` and `apiToken`. They need a logged-in `vault` CLI.
 
 ```bash
+export VAULT_ADDR=https://<vault>
 export PULUMI_JIRA_VAULT_PATH=<kv-mount>/pulumi-jira-test   # default secret/pulumi-jira-test
-scripts/test-account-setup.sh https://<test-site>.atlassian.net
+scripts/test-account-bootstrap.sh https://<test-site>.atlassian.net
 ```
+
+The bootstrap script logs in to Vault if needed. It uses `vault login -method=${VAULT_LOGIN_METHOD:-oidc} $VAULT_LOGIN_ARGS`. It then runs the check when the secret already has all four fields, and the setup otherwise.
 
 The setup script:
 - refuses protected sites (`velmios.atlassian.net`, plus `PULUMI_JIRA_PROTECTED_SITES`);

@@ -14,5 +14,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resources `Priority`, `ScreenScheme`, `IssueTypeScheme`, `PermissionScheme` and `CustomFieldContext`; the client waits for Jira's asynchronous tasks and reads every page of paginated lists (TEST-1091).
 - Customer support resources `ServiceDeskOrganization`, `ServiceDeskOrganizationLink`, `RequestType` (experimental Atlassian API, replace-only), `FormTemplate` and `AutomationRule`, with config `cloudId` and `apiGatewayUrl` (TEST-1091).
 - Config `useApiGateway` routes Jira and JSM calls through `api.atlassian.com/ex/jira/{cloudId}`, which scoped API tokens such as service account tokens require. Automation calls now use the documented `api.atlassian.com/automation/public/jira/{cloudId}` path (TEST-1091).
-- `scripts/test-account-setup.sh` and `scripts/test-account-check.sh` to set up and check the test service account, stored in Vault (TEST-1091).
+- `scripts/test-account-bootstrap.sh` (Vault login, then setup or check), `scripts/test-account-setup.sh` and `scripts/test-account-check.sh` to set up and check the test service account, stored in Vault (TEST-1091).
 - Generated Python SDK `pulumi_jira` under `sdk/python` and a CI check that it matches the schema (TEST-1091).
