@@ -122,3 +122,6 @@ scripts/test-account-check.sh
 ```
 
 Read-only (GET calls). It checks that the token is accepted through `api.atlassian.com`, that the account is a Jira administrator and a JSM agent, and that the Forms and Automation APIs answer. It then prints how to export the settings for the provider. Service account tokens are scoped, so run the provider with `JIRA_USE_API_GATEWAY=true`. The Automation API documents no token scopes: if its check fails, `AutomationRule` cannot be tested with this account.
+
+Run the real API tests with `make acceptance` once the settings are exported. Organization links and request types need the account to be a Jira Service Management agent. Those two tests are skipped unless `PULUMI_JIRA_TEST_JSM_AGENT=true` is set.
+

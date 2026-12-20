@@ -9,6 +9,8 @@ package provider
 //	  go test -tags acceptance -run TestAcceptance -v ./provider/
 //
 // scripts/test-account-check.sh prints how to export these from Vault.
+// Organization links and request types need a Jira Service Management agent;
+// set PULUMI_JIRA_TEST_JSM_AGENT=true to run them.
 
 import (
 	"context"
@@ -79,6 +81,13 @@ func letters(t *testing.T) string {
 		out[i] = 'A' + x%26
 	}
 	return string(out)
+}
+
+func requireJSMAgent(t *testing.T) {
+	t.Helper()
+	if os.Getenv("PULUMI_JIRA_TEST_JSM_AGENT") != "true" {
+		t.Skip("needs a Jira Service Management agent account: set PULUMI_JIRA_TEST_JSM_AGENT=true")
+	}
 }
 
 func destroy(t *testing.T, server integration.Server, resource string, res p.CreateResponse) {
@@ -177,6 +186,14 @@ func TestAcceptanceSupport(t *testing.T) {
 	t.Run("Organization", func(t *testing.T) {
 		org := create(t, server, "ServiceDeskOrganization", map[string]any{"name": "pj-org-" + s})
 		t.Cleanup(func() { destroy(t, server, "ServiceDeskOrganization", org) })
+		got := read(t, server, "ServiceDeskOrganization", org.ID, org.Properties)
+		assert.Equal(t, "pj-org-"+s, got.Inputs.Get("name").AsString())
+	})
+
+	t.Run("OrganizationLink", func(t *testing.T) {
+		requireJSMAgent(t)
+		org := create(t, server, "ServiceDeskOrganization", map[string]any{"name": "pj-org-link-" + s})
+		t.Cleanup(func() { destroy(t, server, "ServiceDeskOrganization", org) })
 		link := create(t, server, "ServiceDeskOrganizationLink", map[string]any{"serviceDeskId": deskID, "organizationId": org.ID})
 		got := read(t, server, "ServiceDeskOrganizationLink", link.ID, link.Properties)
 		assert.Equal(t, link.ID, got.ID, "linked")
@@ -186,6 +203,7 @@ func TestAcceptanceSupport(t *testing.T) {
 	})
 
 	t.Run("RequestType", func(t *testing.T) {
+		requireJSMAgent(t)
 		var types []struct {
 			ID      string `json:"id"`
 			Subtask bool   `json:"subtask"`
