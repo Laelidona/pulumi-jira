@@ -151,3 +151,42 @@ func TestAllReadsEveryPage(t *testing.T) {
 		t.Fatalf("got %+v err %v", got, err)
 	}
 }
+
+func TestDoTaskFollowsNestedTask(t *testing.T) {
+	polls := 0
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rest/api/3/task/9" {
+			polls++
+			_, _ = w.Write([]byte(`{"id":"9","status":"COMPLETE"}`))
+			return
+		}
+		// PUT /priorityscheme/{id} answers 202 with the task inside.
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"priorityScheme":{"id":"1"},"task":{"id":"9","self":"https://site/rest/api/3/task/9","status":"ENQUEUED"}}`))
+	})
+	if err := c.DoTask(context.Background(), http.MethodPut, "/priorityscheme/1", nil, map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	if polls != 1 {
+		t.Fatalf("polls = %d, want the nested task polled", polls)
+	}
+}
+
+func TestDoTaskGivesUpAfterTimeout(t *testing.T) {
+	c, slept := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rest/api/3/task/5" {
+			_, _ = w.Write([]byte(`{"id":"5","status":"RUNNING"}`))
+			return
+		}
+		w.Header().Set("Location", "/rest/api/3/task/5")
+		w.WriteHeader(http.StatusSeeOther)
+	})
+	c.TaskTimeout = 10 * time.Second
+	err := c.DoTask(context.Background(), http.MethodDelete, "/priority/3", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "still RUNNING") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*slept) != 9 {
+		t.Fatalf("slept %d times, want 9", len(*slept))
+	}
+}

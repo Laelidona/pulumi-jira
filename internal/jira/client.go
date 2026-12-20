@@ -30,6 +30,8 @@ type Client struct {
 	UserAgent string
 	// TaskPoll is the interval between polls of an asynchronous task.
 	TaskPoll time.Duration
+	// TaskTimeout bounds how long DoTask polls one task.
+	TaskTimeout time.Duration
 }
 
 // New returns a client with sensible defaults.
@@ -43,10 +45,11 @@ func New(baseURL, email, token, userAgent string) *Client {
 			// Async operations answer 303 with a task link; DoTask follows it itself.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		TaskPoll:   time.Second,
-		MaxRetries: 5,
-		Sleep:      sleepCtx,
-		UserAgent:  userAgent,
+		TaskPoll:    time.Second,
+		TaskTimeout: 30 * time.Minute,
+		MaxRetries:  5,
+		Sleep:       sleepCtx,
+		UserAgent:   userAgent,
 	}
 }
 
@@ -169,9 +172,10 @@ type Task struct {
 	Message string `json:"message"`
 }
 
-// DoTask sends a request whose operation Jira may run asynchronously. A 303 answer
-// (or a task body) is polled through GET /task/{id} until the task ends. A plain 2xx
-// answer means Jira finished synchronously.
+// DoTask sends a request whose operation Jira may run asynchronously. A 303 answer, a
+// task body or a body with a nested "task" (priority scheme updates answer 202 so) is
+// polled through GET /task/{id} until the task ends, at most TaskTimeout. A plain 2xx
+// answer without a task means Jira finished synchronously.
 func (c *Client) DoTask(ctx context.Context, method, path string, query url.Values, in any) error {
 	status, header, body, err := c.send(ctx, Request{Method: method, Path: path, Query: query, Body: in})
 	if err != nil {
@@ -182,9 +186,22 @@ func (c *Client) DoTask(ctx context.Context, method, path string, query url.Valu
 	}
 	taskID := taskIDFromLocation(header.Get("Location"))
 	if taskID == "" {
-		var task Task
-		if json.Unmarshal(body, &task) == nil && task.Status != "" {
-			taskID = task.ID
+		var answer struct {
+			Task
+			Nested *struct {
+				Task
+				Self string `json:"self"`
+			} `json:"task"`
+		}
+		if json.Unmarshal(body, &answer) == nil {
+			switch {
+			case answer.Status != "":
+				taskID = answer.ID
+			case answer.Nested != nil && answer.Nested.ID != "":
+				taskID = answer.Nested.ID
+			case answer.Nested != nil:
+				taskID = taskIDFromLocation(answer.Nested.Self)
+			}
 		}
 	}
 	if taskID == "" {
@@ -193,6 +210,7 @@ func (c *Client) DoTask(ctx context.Context, method, path string, query url.Valu
 		}
 		return nil
 	}
+	polls := 0
 	for {
 		var task Task
 		if err := c.Do(ctx, http.MethodGet, "/task/"+url.PathEscape(taskID), nil, nil, &task); err != nil {
@@ -203,6 +221,10 @@ func (c *Client) DoTask(ctx context.Context, method, path string, query url.Valu
 			return nil
 		case "FAILED", "CANCELLED", "CANCEL_REQUESTED", "DEAD":
 			return fmt.Errorf("jira %s %s: task %s ended %s: %s", method, path, taskID, task.Status, task.Message)
+		}
+		polls++
+		if c.TaskTimeout > 0 && time.Duration(polls)*c.TaskPoll >= c.TaskTimeout {
+			return fmt.Errorf("jira %s %s: task %s still %s after %s", method, path, taskID, task.Status, c.TaskTimeout)
 		}
 		if err := c.Sleep(ctx, c.TaskPoll); err != nil {
 			return err
@@ -272,10 +294,16 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 // CloudID returns the site's cloud id from the public tenant_info endpoint.
 func (c *Client) CloudID(ctx context.Context) (string, error) {
+	return c.SiteCloudID(ctx, c.BaseURL)
+}
+
+// SiteCloudID returns the cloud id of a site URL, which may differ from BaseURL when
+// the client goes through the API gateway.
+func (c *Client) SiteCloudID(ctx context.Context, site string) (string, error) {
 	var out struct {
 		CloudID string `json:"cloudId"`
 	}
-	if err := c.Call(ctx, Request{Base: c.BaseURL, Method: http.MethodGet, Path: "/_edge/tenant_info"}, &out); err != nil {
+	if err := c.Call(ctx, Request{Base: strings.TrimRight(site, "/"), Method: http.MethodGet, Path: "/_edge/tenant_info"}, &out); err != nil {
 		return "", err
 	}
 	if out.CloudID == "" {
