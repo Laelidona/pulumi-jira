@@ -1,0 +1,30 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    # Public repository: GitHub-hosted runner only, never the self-hosted pool.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Lint
+        run: make lint
+      - name: Test
+        run: make test
+      - name: Install Pulumi CLI
+        run: curl -fsSL https://get.pulumi.com | sh -s -- --version 3.281.0
+      - name: Generated Python SDK is up to date
+        run: |
+          export PATH="$HOME/.pulumi/bin:$PATH"
+          make sdk
+          git diff --exit-code -- sdk
