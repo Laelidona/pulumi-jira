@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,14 +21,20 @@ type fakeJira struct {
 	// tabs[screenID][tabID] holds tab names.
 	tabs     map[string]map[string]string
 	requests []string
+	// schemeTypes[issueTypeSchemeID] lists its issue type ids; contexts keyed "<field>/<ctx>".
+	schemeTypes map[string][]string
+	contexts    map[string]map[string]any
+	// taskPolls counts GET /task calls; async deletes finish on the second poll.
+	taskPolls map[string]int
 }
 
 // numeric collections answer ids as JSON numbers, like Jira does.
-var numericIDs = map[string]bool{"project": true, "role": true, "screens": true}
+var numericIDs = map[string]bool{"project": true, "role": true, "screens": true, "screenscheme": true, "permissionscheme": true}
 
 func newFakeJira(t *testing.T) (*fakeJira, string) {
 	t.Helper()
-	f := &fakeJira{nextID: 10000, objects: map[string]map[string]map[string]any{}, tabs: map[string]map[string]string{}}
+	f := &fakeJira{nextID: 10000, objects: map[string]map[string]map[string]any{}, tabs: map[string]map[string]string{},
+		schemeTypes: map[string][]string{}, contexts: map[string]map[string]any{}, taskPolls: map[string]int{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv.URL
@@ -168,6 +175,70 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 		store[id] = body
 		writeJSON(w, http.StatusCreated, view(coll, id, body))
 
+	// --- async tasks
+	case coll == "task" && len(parts) == 2:
+		f.taskPolls[parts[1]]++
+		status := "RUNNING"
+		if f.taskPolls[parts[1]] >= 2 {
+			status = "COMPLETE"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": parts[1], "status": status})
+	case coll == "priority" && len(parts) == 2 && r.Method == http.MethodDelete:
+		if _, ok := store[parts[1]]; !ok {
+			notFound()
+			return
+		}
+		delete(store, parts[1])
+		task := f.newID()
+		w.Header().Set("Location", "/rest/api/3/task/"+task)
+		writeJSON(w, http.StatusSeeOther, map[string]any{"id": task, "status": "ENQUEUED"})
+
+	// --- list reads by ?id= (screen schemes, issue type schemes)
+	case (coll == "screenscheme" || coll == "issuetypescheme" || coll == "permissionscheme") && len(parts) == 1 && r.Method == http.MethodGet:
+		id := r.URL.Query().Get("id")
+		values := []any{}
+		if b, ok := store[id]; ok {
+			values = append(values, view(coll, id, b))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"values": values, "isLast": true})
+
+	// --- issue type schemes
+	case coll == "issuetypescheme" && len(parts) == 1 && r.Method == http.MethodPost:
+		id := f.newID()
+		ids, _ := body["issueTypeIds"].([]any)
+		delete(body, "issueTypeIds")
+		store[id] = body
+		for _, x := range ids {
+			f.schemeTypes[id] = append(f.schemeTypes[id], x.(string))
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"issueTypeSchemeId": id})
+	case coll == "issuetypescheme" && len(parts) == 2 && parts[1] == "mapping":
+		id := r.URL.Query().Get("issueTypeSchemeId")
+		values := []any{}
+		for _, t := range f.schemeTypes[id] {
+			values = append(values, map[string]any{"issueTypeSchemeId": id, "issueTypeId": t})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"values": values, "isLast": true})
+	case coll == "issuetypescheme" && len(parts) == 3 && parts[2] == "issuetype":
+		for _, x := range body["issueTypeIds"].([]any) {
+			f.schemeTypes[parts[1]] = append(f.schemeTypes[parts[1]], x.(string))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case coll == "issuetypescheme" && len(parts) == 4 && parts[2] == "issuetype":
+		types := f.schemeTypes[parts[1]]
+		for i, t := range types {
+			if t == parts[3] {
+				f.schemeTypes[parts[1]] = append(types[:i:i], types[i+1:]...)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		notFound()
+
+	// --- custom field contexts
+	case coll == "field" && len(parts) >= 3 && parts[2] == "context":
+		f.serveContexts(w, r, parts, body)
+
 	// --- version delete
 	case coll == "version" && len(parts) == 3 && parts[2] == "removeAndSwap":
 		if _, ok := store[parts[1]]; !ok {
@@ -192,6 +263,13 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 		case http.MethodGet:
 			writeJSON(w, http.StatusOK, view(coll, parts[1], b))
 		case http.MethodPut:
+			if coll == "screenscheme" {
+				// Updates send screen ids as strings; Jira answers numbers.
+				for k, v := range body["screens"].(map[string]any) {
+					n, _ := strconv.Atoi(v.(string))
+					body["screens"].(map[string]any)[k] = float64(n)
+				}
+			}
 			for k, v := range body {
 				b[k] = v
 			}
@@ -244,6 +322,71 @@ func (f *fakeJira) serveTabs(w http.ResponseWriter, r *http.Request, parts []str
 			return
 		}
 		delete(tabs, parts[3])
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (f *fakeJira) serveContexts(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any) {
+	field := parts[1]
+	if _, ok := f.objects["field"][field]; !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{})
+		return
+	}
+	key := func(ctx string) string { return field + "/" + ctx }
+	strs := func(v any) []string {
+		var out []string
+		for _, x := range v.([]any) {
+			out = append(out, x.(string))
+		}
+		return out
+	}
+	ctxQuery := r.URL.Query().Get("contextId")
+	switch {
+	case len(parts) == 3 && r.Method == http.MethodPost:
+		id := f.newID()
+		f.contexts[key(id)] = map[string]any{"name": body["name"], "description": body["description"],
+			"projectIds": strs(body["projectIds"]), "issueTypeIds": strs(body["issueTypeIds"])}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": body["name"]})
+	case len(parts) == 3 && r.Method == http.MethodGet:
+		values := []any{}
+		if c, ok := f.contexts[key(ctxQuery)]; ok {
+			values = append(values, map[string]any{"id": ctxQuery, "name": c["name"], "description": c["description"]})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"values": values, "isLast": true})
+	case len(parts) == 4 && (parts[3] == "projectmapping" || parts[3] == "issuetypemapping"):
+		values := []any{}
+		if c, ok := f.contexts[key(ctxQuery)]; ok {
+			listKey, itemKey := "projectIds", "projectId"
+			if parts[3] == "issuetypemapping" {
+				listKey, itemKey = "issueTypeIds", "issueTypeId"
+			}
+			for _, id := range c[listKey].([]string) {
+				values = append(values, map[string]any{"contextId": ctxQuery, itemKey: id})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"values": values, "isLast": true})
+	default:
+		c, ok := f.contexts[key(parts[3])]
+		if !ok {
+			writeJSON(w, http.StatusNotFound, map[string]any{})
+			return
+		}
+		switch {
+		case len(parts) == 4 && r.Method == http.MethodPut:
+			c["name"], c["description"] = body["name"], body["description"]
+		case len(parts) == 4 && r.Method == http.MethodDelete:
+			delete(f.contexts, key(parts[3]))
+		case len(parts) == 5 && parts[4] == "issuetype":
+			c["issueTypeIds"] = append(c["issueTypeIds"].([]string), strs(body["issueTypeIds"])...)
+		case len(parts) == 6 && parts[4] == "issuetype" && parts[5] == "remove":
+			var keep []string
+			for _, id := range c["issueTypeIds"].([]string) {
+				if !slices.Contains(strs(body["issueTypeIds"]), id) {
+					keep = append(keep, id)
+				}
+			}
+			c["issueTypeIds"] = keep
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

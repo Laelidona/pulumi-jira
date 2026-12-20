@@ -8,23 +8,31 @@ import typing
 # Export this package's modules as members:
 from .component import *
 from .custom_field import *
+from .custom_field_context import *
 from .filter import *
 from .group import *
 from .issue_type import *
+from .issue_type_scheme import *
+from .permission_scheme import *
+from .priority import *
 from .project import *
 from .project_category import *
 from .project_role import *
 from .project_version import *
-from .provider import *
+from .provider_ import *
 from .screen import *
+from .screen_scheme import *
 from .screen_tab import *
 
 # Make subpackages available:
 if typing.TYPE_CHECKING:
     import pulumi_jira.config as __config
     config = __config
+    import pulumi_jira.provider as __provider
+    provider = __provider
 else:
     config = _utilities.lazy_import('pulumi_jira.config')
+    provider = _utilities.lazy_import('pulumi_jira.provider')
 
 _utilities.register(
     resource_modules="""
@@ -36,14 +44,19 @@ _utilities.register(
   "classes": {
    "jira:index:Component": "Component",
    "jira:index:CustomField": "CustomField",
+   "jira:index:CustomFieldContext": "CustomFieldContext",
    "jira:index:Filter": "Filter",
    "jira:index:Group": "Group",
    "jira:index:IssueType": "IssueType",
+   "jira:index:IssueTypeScheme": "IssueTypeScheme",
+   "jira:index:PermissionScheme": "PermissionScheme",
+   "jira:index:Priority": "Priority",
    "jira:index:Project": "Project",
    "jira:index:ProjectCategory": "ProjectCategory",
    "jira:index:ProjectRole": "ProjectRole",
    "jira:index:ProjectVersion": "ProjectVersion",
    "jira:index:Screen": "Screen",
+   "jira:index:ScreenScheme": "ScreenScheme",
    "jira:index:ScreenTab": "ScreenTab"
   }
  }

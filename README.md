@@ -8,7 +8,7 @@ Written in Go with [pulumi-go-provider](https://github.com/pulumi/pulumi-go-prov
 
 ## Resources
 
-Every resource below uses only documented, non-deprecated Jira Cloud REST API v3 endpoints with full create, read, update and delete.
+Every resource below uses only documented, non-deprecated, non-experimental Jira Cloud REST API v3 endpoints with full create, read, update and delete. Lists read back from Jira keep your declared order when only Jira's ordering differs.
 
 | Resource | API | Notes |
 |---|---|---|
@@ -23,6 +23,11 @@ Every resource below uses only documented, non-deprecated Jira Cloud REST API v3
 | `ScreenTab` | `/screens/{screenId}/tabs` | Id is `<screenId>/<tabId>`. Tab fields are not managed. |
 | `CustomField` | `/field` | `type` forces replacement. Delete moves the field to the trash (kept 60 days). Contexts and options are not managed. |
 | `Filter` | `/filter` | Owned by the API token's account. Share permissions are not managed. |
+| `Priority` | `/priority` | Delete runs as a Jira task; the provider polls `/task/{id}` until it completes. |
+| `ScreenScheme` | `/screenscheme` | `defaultScreenId` plus optional view, edit and create screens. |
+| `IssueTypeScheme` | `/issuetypescheme` | `issueTypeIds` is updated by adding and removing types; display order is not managed. |
+| `PermissionScheme` | `/permissionscheme` | `permissions` is authoritative: every update replaces all grants. Holders are sent as `value` (ids), as Jira recommends. |
+| `CustomFieldContext` | `/field/{fieldId}/context` | Id is `<fieldId>/<contextId>`. `issueTypeIds` updates in place; a `projectIds` change deletes and recreates the context (options and default value are lost). |
 
 Not covered: Jira Service Management request types, queues, SLAs and portal settings, which Atlassian's public API cannot write. For on-call (teams, schedules, escalations) use Atlassian's official `atlassian-operations` Terraform provider.
 
@@ -34,7 +39,7 @@ Not covered: Jira Service Management request types, queues, SLAs and portal sett
 | `jira:email` | `JIRA_EMAIL` | Atlassian account that owns the token |
 | `jira:apiToken` | `JIRA_API_TOKEN` | Secret |
 
-The client retries HTTP 429 and 503, honouring `Retry-After`.
+The client retries HTTP 429 and 503, honouring `Retry-After`, follows paginated lists, and waits for Jira's asynchronous tasks.
 
 ## Example (Python)
 

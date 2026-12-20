@@ -11,4 +11,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Provider scaffold on pulumi-go-provider with configuration `siteUrl`, `email` and secret `apiToken` (or `JIRA_SITE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`), and a REST v3 client that retries HTTP 429/503 (TEST-1091).
 - Resources `ProjectCategory`, `Project`, `Component`, `ProjectVersion`, `IssueType`, `Group`, `ProjectRole`, `Screen`, `ScreenTab`, `CustomField` and `Filter` (TEST-1091).
+- Resources `Priority`, `ScreenScheme`, `IssueTypeScheme`, `PermissionScheme` and `CustomFieldContext`; the client waits for Jira's asynchronous tasks and reads every page of paginated lists (TEST-1091).
 - Generated Python SDK `pulumi_jira` under `sdk/python` and a CI check that it matches the schema (TEST-1091).

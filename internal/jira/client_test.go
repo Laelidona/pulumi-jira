@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,5 +83,71 @@ func TestIsNotFound(t *testing.T) {
 	err := c.Do(context.Background(), http.MethodGet, "/filter/1", nil, nil, nil)
 	if !IsNotFound(err) {
 		t.Fatalf("IsNotFound(%v) = false", err)
+	}
+}
+
+func TestDoTaskPollsUntilComplete(t *testing.T) {
+	polls := 0
+	c, slept := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodDelete && r.URL.Path == "/rest/api/3/priority/3":
+			w.Header().Set("Location", "https://site/rest/api/3/task/42")
+			w.WriteHeader(http.StatusSeeOther)
+		case r.URL.Path == "/rest/api/3/task/42":
+			polls++
+			status := "RUNNING"
+			if polls == 3 {
+				status = "COMPLETE"
+			}
+			_, _ = w.Write([]byte(`{"id":"42","status":"` + status + `"}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	})
+	if err := c.DoTask(context.Background(), http.MethodDelete, "/priority/3", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if polls != 3 || len(*slept) != 2 {
+		t.Fatalf("polls=%d slept=%v", polls, *slept)
+	}
+}
+
+func TestDoTaskReportsFailedTask(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rest/api/3/task/7" {
+			_, _ = w.Write([]byte(`{"id":"7","status":"FAILED","message":"in use"}`))
+			return
+		}
+		w.Header().Set("Location", "/rest/api/3/task/7")
+		w.WriteHeader(http.StatusSeeOther)
+	})
+	err := c.DoTask(context.Background(), http.MethodDelete, "/priority/3", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "FAILED: in use") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDoTaskSynchronousAnswer(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	if err := c.DoTask(context.Background(), http.MethodDelete, "/priority/3", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAllReadsEveryPage(t *testing.T) {
+	c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		start := r.URL.Query().Get("startAt")
+		if r.URL.Query().Get("issueTypeSchemeId") != "9" {
+			t.Errorf("query lost: %s", r.URL.RawQuery)
+		}
+		if start == "0" {
+			_, _ = w.Write([]byte(`{"values":[{"id":"a"},{"id":"b"}],"isLast":false}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"values":[{"id":"c"}],"isLast":true}`))
+	})
+	got, err := All[struct{ ID string }](context.Background(), c, "/issuetypescheme/mapping", url.Values{"issueTypeSchemeId": {"9"}})
+	if err != nil || len(got) != 3 || got[2].ID != "c" {
+		t.Fatalf("got %+v err %v", got, err)
 	}
 }

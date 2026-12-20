@@ -21,7 +21,7 @@ def readme():
 setup(name='pulumi_jira',
       python_requires='>=3.9',
       version=VERSION,
-      description="Manage Jira Cloud configuration (projects, issue types, fields, screens, roles, filters) as code.",
+      description="Manage Jira Cloud configuration (projects, issue types, fields, screens, schemes, roles, filters) as code.",
       long_description=readme(),
       long_description_content_type='text/markdown',
       keywords='jira atlassian category/utility kind/native',

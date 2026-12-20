@@ -22,7 +22,7 @@ var Version = "0.0.1-dev"
 func New() (p.Provider, error) {
 	return infer.NewProviderBuilder().
 		WithDisplayName("Jira").
-		WithDescription("Manage Jira Cloud configuration (projects, issue types, fields, screens, roles, filters) as code.").
+		WithDescription("Manage Jira Cloud configuration (projects, issue types, fields, screens, schemes, roles, filters) as code.").
 		WithKeywords("jira", "atlassian", "category/utility", "kind/native").
 		WithHomepage("https://github.com/Laelidona/pulumi-jira").
 		WithRepository("https://github.com/Laelidona/pulumi-jira").
@@ -47,6 +47,11 @@ func New() (p.Provider, error) {
 			infer.Resource(&ScreenTab{}),
 			infer.Resource(&CustomField{}),
 			infer.Resource(&Filter{}),
+			infer.Resource(&Priority{}),
+			infer.Resource(&ScreenScheme{}),
+			infer.Resource(&IssueTypeScheme{}),
+			infer.Resource(&PermissionScheme{}),
+			infer.Resource(&CustomFieldContext{}),
 		).
 		Build()
 }
