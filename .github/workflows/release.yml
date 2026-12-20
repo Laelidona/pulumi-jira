@@ -81,14 +81,9 @@ jobs:
         if: steps.publish.outputs.released == 'true'
         run: python3 .github/release/release_notes.py "${{ steps.prepare.outputs.version }}" > "$RUNNER_TEMP/notes.md"
 
-      - name: Build binaries and publish the GitHub release
+      - name: Build release archives
         if: steps.publish.outputs.released == 'true'
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          version: "~> v2"
-          args: release --clean --release-notes ${{ runner.temp }}/notes.md
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+        run: make dist VERSION="${{ steps.prepare.outputs.version }}"
 
       - name: Build the Python SDK wheel
         if: steps.publish.outputs.released == 'true'
@@ -101,8 +96,11 @@ jobs:
           python3 -m pip install --quiet build
           python3 -m build --wheel --outdir "$RUNNER_TEMP/wheel" sdk/python
 
-      - name: Attach the wheel to the release
+      - name: Publish the GitHub release
         if: steps.publish.outputs.released == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ steps.prepare.outputs.tag }}" "$RUNNER_TEMP"/wheel/*.whl
+          TAG: ${{ steps.prepare.outputs.tag }}
+        run: |
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/*.tar.gz dist/checksums.txt "$RUNNER_TEMP"/wheel/*.whl

@@ -26,11 +26,8 @@ jobs:
         run: |
           python3 -m unittest -q test_release_prepare
           bash test_push_release.sh
-      - name: goreleaser config
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          version: "~> v2"
-          args: check
+      - name: Release archives build
+        run: make dist VERSION=0.0.0-check && ls dist
       - name: Install Pulumi CLI
         run: curl -fsSL https://get.pulumi.com | sh -s -- --version 3.281.0
       - name: Generated Python SDK is up to date
