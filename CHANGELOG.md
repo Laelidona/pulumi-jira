@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-20
+
 ### Added
 
 - Provider scaffold on pulumi-go-provider with configuration `siteUrl`, `email` and secret `apiToken` (or `JIRA_SITE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`), and a REST v3 client that retries HTTP 429/503 (TEST-1091).
@@ -21,3 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The client always sends `Content-Type: application/json`; JSM answers 415 to bodiless DELETEs without it (TEST-1091).
 - Release pipeline: every merge to `main` with user-facing changes cuts a release (version from Conventional Commits, notes from `[Unreleased]`), publishes plugin binaries for Linux, macOS and Windows (amd64 and arm64) under the names Pulumi downloads, and attaches the Python SDK wheel (TEST-1091).
 - Generated Python SDK `pulumi_jira` under `sdk/python` and a CI check that it matches the schema (TEST-1091).
+
+
+[Unreleased]: https://github.com/Laelidona/pulumi-jira/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Laelidona/pulumi-jira/compare/v0.0.0...v0.1.0
