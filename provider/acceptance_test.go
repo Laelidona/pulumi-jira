@@ -203,6 +203,16 @@ func TestAcceptanceProject(t *testing.T) {
 	project := create(t, server, "Project", projectInputs)
 	t.Cleanup(func() { destroy(t, server, "Project", project) })
 
+	// Deleting a version needs Administer Projects in the project, which a Jira
+	// administrator, even the project lead, does not get by default: join the
+	// project's Administrators role.
+	var roles map[string]string
+	require.NoError(t, c.Do(ctx, http.MethodGet, "/project/"+project.ID+"/role", nil, nil, &roles))
+	adminRole, ok := roles["Administrators"]
+	require.True(t, ok, "project roles: %v", roles)
+	adminRoleID := adminRole[strings.LastIndex(adminRole, "/")+1:]
+	require.NoError(t, c.Do(ctx, http.MethodPost, "/project/"+project.ID+"/role/"+adminRoleID, nil, map[string]any{"user": []string{me.AccountID}}, nil))
+
 	t.Run("ProjectOptionals", func(t *testing.T) {
 		withOpts := map[string]any{"description": "d", "url": "https://example.com", "categoryId": category.ID}
 		for k, v := range projectInputs {
@@ -234,15 +244,7 @@ func TestAcceptanceProject(t *testing.T) {
 		with := map[string]any{"projectId": project.ID, "name": "pj-v-" + s, "description": "d", "startDate": "2027-01-01", "releaseDate": "2027-02-01", "released": true}
 		without := map[string]any{"projectId": project.ID, "name": "pj-v-" + s}
 		res := create(t, server, "ProjectVersion", with)
-		t.Cleanup(func() {
-			// The test service account gets "no permission" on version delete
-			// (removeAndSwap and DELETE) although it can create and edit versions;
-			// the project's deletion removes the version anyway.
-			urn := presource.NewURN("test", "provider", "", token("ProjectVersion"), "ProjectVersion")
-			if err := server.Delete(p.DeleteRequest{ID: res.ID, Urn: urn, Properties: res.Properties}); err != nil {
-				t.Logf("delete ProjectVersion %s: %v", res.ID, err)
-			}
-		})
+		t.Cleanup(func() { destroy(t, server, "ProjectVersion", res) })
 		got := read(t, server, "ProjectVersion", res.ID, res.Properties)
 		assert.Equal(t, "2027-02-01", got.Inputs.Get("releaseDate").AsString())
 		up := update(t, server, "ProjectVersion", res, without)
@@ -317,6 +319,30 @@ func TestAcceptanceProject(t *testing.T) {
 		requireCleared(t, server, "CustomFieldContext", fieldCtx.ID, ctxWith, ctxWithout)
 	})
 
+	t.Run("PriorityUsedByAnIssue", func(t *testing.T) {
+		prio := create(t, server, "Priority", map[string]any{"name": "pj-prio-used-" + s, "statusColor": "#FF5630"})
+		var types []struct {
+			ID             string `json:"id"`
+			HierarchyLevel int    `json:"hierarchyLevel"`
+		}
+		require.NoError(t, c.Do(ctx, http.MethodGet, "/issuetype/project", url.Values{"projectId": {project.ID}}, nil, &types))
+		require.NotEmpty(t, types)
+		issueType := types[0].ID
+		for _, it := range types {
+			if it.HierarchyLevel == 0 {
+				issueType = it.ID
+				break
+			}
+		}
+		require.NoError(t, c.Do(ctx, http.MethodPost, "/issue", nil, map[string]any{"fields": map[string]any{
+			"project": map[string]string{"id": project.ID}, "issuetype": map[string]string{"id": issueType},
+			"summary": "uses " + prio.ID, "priority": map[string]string{"id": prio.ID},
+		}}, nil))
+		// Jira migrates the issue in a task before the priority can go.
+		destroy(t, server, "Priority", prio)
+		assert.Empty(t, read(t, server, "Priority", prio.ID, prio.Properties).ID, "deleted")
+	})
+
 	t.Run("ProjectReplaceDeletesFirst", func(t *testing.T) {
 		urn := presource.NewURN("test", "provider", "", token("Project"), "Project")
 		changed := map[string]any{}
@@ -330,6 +356,28 @@ func TestAcceptanceProject(t *testing.T) {
 		d, err := server.Diff(p.DiffRequest{ID: project.ID, Urn: urn, State: project.Properties, Inputs: check.Inputs})
 		require.NoError(t, err)
 		assert.True(t, d.DeleteBeforeReplace)
+	})
+
+	// Last: renames the project key.
+	t.Run("KeyRenameKeepsComponents", func(t *testing.T) {
+		comp := create(t, server, "Component", map[string]any{"project": key, "name": "pj-comp-key-" + s})
+		t.Cleanup(func() { destroy(t, server, "Component", comp) })
+		renamed := map[string]any{}
+		for k, v := range projectInputs {
+			renamed[k] = v
+		}
+		renamed["key"] = key + "Z"
+		up := update(t, server, "Project", project, renamed)
+		project.Properties = up.Properties
+
+		urn := presource.NewURN("test", "provider", "", token("Component"), "Component")
+		check, err := server.Check(p.CheckRequest{Urn: urn, State: comp.Properties, Inputs: props(map[string]any{"project": key + "Z", "name": "pj-comp-key-" + s})})
+		require.NoError(t, err)
+		d, err := server.Diff(p.DiffRequest{ID: comp.ID, Urn: urn, State: comp.Properties, Inputs: check.Inputs})
+		require.NoError(t, err)
+		for k, x := range d.DetailedDiff {
+			assert.NotEqualf(t, p.UpdateReplace, x.Kind, "%s replaces after a key rename", k)
+		}
 	})
 }
 

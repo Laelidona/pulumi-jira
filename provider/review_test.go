@@ -260,6 +260,26 @@ func TestComponentAndFormFollowProjectKeyRename(t *testing.T) {
 	}
 }
 
+// When the project is replaced, its id is unknown during preview: dependents that
+// cannot move between projects must answer that they are replaced too.
+func TestUnknownProjectReplacesDependents(t *testing.T) {
+	server, _ := newServer(t)
+	project := create(t, server, "Project", map[string]any{"key": "SUP", "name": "S", "projectTypeKey": "software", "leadAccountId": "a"})
+	component := create(t, server, "Component", map[string]any{"project": project.ID, "name": "C"})
+	form := create(t, server, "FormTemplate", map[string]any{"project": project.ID, "design": `{}`})
+	for _, tc := range []struct {
+		resource string
+		state    p.CreateResponse
+		inputs   map[string]any
+	}{{"Component", component, map[string]any{"name": "C"}}, {"FormTemplate", form, map[string]any{"design": `{}`}}} {
+		check, err := server.Check(p.CheckRequest{Urn: urnOf(tc.resource), State: tc.state.Properties, Inputs: withUnknown(tc.inputs, "project")})
+		require.NoError(t, err)
+		d, err := server.Diff(p.DiffRequest{ID: tc.state.ID, Urn: urnOf(tc.resource), State: tc.state.Properties, Inputs: check.Inputs})
+		require.NoError(t, err)
+		assert.Truef(t, replacing(d), "%s with an unknown project is replaced: %v", tc.resource, d.DetailedDiff)
+	}
+}
+
 func TestComponentWithProjectIDKeepsTheID(t *testing.T) {
 	server, fake := newServer(t)
 	project := create(t, server, "Project", map[string]any{"key": "SUP", "name": "S", "projectTypeKey": "software", "leadAccountId": "a"})

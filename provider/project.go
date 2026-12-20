@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 
 	p "github.com/pulumi/pulumi-go-provider"
@@ -195,8 +196,12 @@ func (*Project) Create(ctx context.Context, req infer.CreateRequest[ProjectArgs]
 // the name of a trashed project, so the old project is deleted first, and only when
 // enableUndo is false: a trashed project would block the new one and leave nothing.
 func (*Project) Diff(_ context.Context, req infer.DiffRequest[ProjectArgs, ProjectState]) (infer.DiffResponse, error) {
-	diff := diffInputs(req.State.ProjectArgs, req.Inputs, diffSpec{replace: []string{"projectTypeKey", "projectTemplateKey"}})
-	if replaces(diff) && (req.State.EnableUndo == nil || *req.State.EnableUndo) {
+	old, in := req.State.ProjectArgs, req.Inputs
+	diff := diffInputs(old, in, diffSpec{replace: []string{"projectTypeKey", "projectTemplateKey"}})
+	// Refuse only a known change: an unknown type is decided again at update time.
+	knownReplace := in.ProjectTypeKey != "" && in.ProjectTypeKey != old.ProjectTypeKey ||
+		!reflect.DeepEqual(in.ProjectTemplateKey, old.ProjectTemplateKey)
+	if knownReplace && (req.State.EnableUndo == nil || *req.State.EnableUndo) {
 		return infer.DiffResponse{}, fmt.Errorf("changing projectTypeKey or projectTemplateKey replaces project %s, "+
 			"but Jira keeps the key and name of a trashed project, so the new project could not be created: "+
 			"first set enableUndo: false and run an update (the old project is then deleted permanently), then change the type", req.State.Key)

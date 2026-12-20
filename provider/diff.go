@@ -42,7 +42,8 @@ type diffSpec struct {
 
 // diffInputs compares every `pulumi:` input of two args structs, so a custom Diff
 // cannot forget a field. A required string that is empty in the new inputs is an
-// unknown value during preview and is not reported.
+// unknown value during preview (for example the id of a resource being replaced): it
+// is reported as a replacement for a replace field and skipped otherwise.
 func diffInputs(old, new any, spec diffSpec) map[string]p.PropertyDiff {
 	diff := map[string]p.PropertyDiff{}
 	ov, nv := reflect.ValueOf(old), reflect.ValueOf(new)
@@ -50,6 +51,9 @@ func diffInputs(old, new any, spec diffSpec) map[string]p.PropertyDiff {
 		name, _, _ := strings.Cut(f.tag, ",")
 		a, b := ov.FieldByIndex(f.index), nv.FieldByIndex(f.index)
 		if b.Kind() == reflect.String && b.String() == "" && !strings.Contains(f.tag, "optional") {
+			if slices.Contains(spec.replace, name) {
+				diff[name] = p.PropertyDiff{Kind: p.UpdateReplace, InputDiff: true}
+			}
 			continue // unknown during preview
 		}
 		var same bool
@@ -124,13 +128,4 @@ func diffResponse(diff map[string]p.PropertyDiff, deleteBeforeReplace bool) infe
 		replace = replace || d.Kind == p.UpdateReplace
 	}
 	return infer.DiffResponse{HasChanges: len(diff) > 0, DetailedDiff: diff, DeleteBeforeReplace: replace && deleteBeforeReplace}
-}
-
-func replaces(diff map[string]p.PropertyDiff) bool {
-	for _, d := range diff {
-		if d.Kind == p.UpdateReplace {
-			return true
-		}
-	}
-	return false
 }

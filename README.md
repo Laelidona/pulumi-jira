@@ -17,7 +17,7 @@ Removing an optional input clears that field in Jira (an empty description, no c
 | `ProjectCategory` | `/projectCategory` | |
 | `Project` | `/project` | Id is the numeric project id. Delete moves the project to the trash unless `enableUndo` is false. `projectTypeKey` and `projectTemplateKey` force replacement, which deletes the old project first. Jira keeps a trashed project's key and name, so a replacement needs `enableUndo: false` already applied; preview fails with that advice otherwise. |
 | `Component` | `/component` | `project` takes the project key or id; prefer `project.id`. Moving to another project forces replacement; a key rename or switching between key and id of the same project does not. |
-| `ProjectVersion` | `/version` | Delete uses `removeAndSwap` without moving issues. The test service account gets "no permission" on version delete, so delete is not covered by the acceptance tests. |
+| `ProjectVersion` | `/version` | Delete uses `removeAndSwap` without moving issues. Deleting needs Administer Projects in that project: a Jira administrator, even the project lead, must be in the project's Administrators role. |
 | `IssueType` | `/issuetype` | `hierarchyLevel` (0 standard, -1 sub-task) forces replacement. Optional `alternativeIssueTypeId` for delete. |
 | `Group` | `/group` | Id is the groupId. No rename in the API: a name change replaces the group. Membership is not managed. |
 | `ProjectRole` | `/role` | Role actors are not managed. |
