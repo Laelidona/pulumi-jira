@@ -19,20 +19,19 @@ from .project import *
 from .project_category import *
 from .project_role import *
 from .project_version import *
-from .provider_ import *
+from .provider import *
 from .screen import *
 from .screen_scheme import *
 from .screen_tab import *
+from ._inputs import *
+from . import outputs
 
 # Make subpackages available:
 if typing.TYPE_CHECKING:
     import pulumi_jira.config as __config
     config = __config
-    import pulumi_jira.provider as __provider
-    provider = __provider
 else:
     config = _utilities.lazy_import('pulumi_jira.config')
-    provider = _utilities.lazy_import('pulumi_jira.provider')
 
 _utilities.register(
     resource_modules="""

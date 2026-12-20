@@ -13,7 +13,8 @@ if sys.version_info >= (3, 11):
 else:
     from typing_extensions import NotRequired, TypedDict, TypeAlias
 from . import _utilities
-from . import provider as _provider
+from . import outputs
+from ._inputs import *
 
 __all__ = ['PermissionSchemeArgs', 'PermissionScheme']
 
@@ -21,7 +22,7 @@ __all__ = ['PermissionSchemeArgs', 'PermissionScheme']
 class PermissionSchemeArgs:
     def __init__(__self__, *,
                  name: pulumi.Input[_builtins.str],
-                 permissions: pulumi.Input[Sequence[pulumi.Input['_provider.PermissionGrantArgs']]],
+                 permissions: pulumi.Input[Sequence[pulumi.Input['PermissionGrantArgs']]],
                  description: pulumi.Input[Optional[_builtins.str]] = None):
         """
         The set of arguments for constructing a PermissionScheme resource.
@@ -42,11 +43,11 @@ class PermissionSchemeArgs:
 
     @_builtins.property
     @pulumi.getter
-    def permissions(self) -> pulumi.Input[Sequence[pulumi.Input['_provider.PermissionGrantArgs']]]:
+    def permissions(self) -> pulumi.Input[Sequence[pulumi.Input['PermissionGrantArgs']]]:
         return pulumi.get(self, "permissions")
 
     @permissions.setter
-    def permissions(self, value: pulumi.Input[Sequence[pulumi.Input['_provider.PermissionGrantArgs']]]):
+    def permissions(self, value: pulumi.Input[Sequence[pulumi.Input['PermissionGrantArgs']]]):
         pulumi.set(self, "permissions", value)
 
     @_builtins.property
@@ -67,7 +68,7 @@ class PermissionScheme(pulumi.CustomResource):
                  opts: Optional[pulumi.ResourceOptions] = None,
                  description: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None,
-                 permissions: pulumi.Input[Optional[Sequence[pulumi.Input[Union['_provider.PermissionGrantArgs', '_provider.PermissionGrantArgsDict', '_provider.outputs.PermissionGrant']]]]] = None,
+                 permissions: pulumi.Input[Optional[Sequence[pulumi.Input[Union['PermissionGrantArgs', 'PermissionGrantArgsDict', 'outputs.PermissionGrant']]]]] = None,
                  __props__=None):
         """
         A permission scheme (REST API v3 `/permissionscheme`). `permissions` is authoritative: every update replaces all grants.
@@ -101,7 +102,7 @@ class PermissionScheme(pulumi.CustomResource):
                  opts: Optional[pulumi.ResourceOptions] = None,
                  description: pulumi.Input[Optional[_builtins.str]] = None,
                  name: pulumi.Input[Optional[_builtins.str]] = None,
-                 permissions: pulumi.Input[Optional[Sequence[pulumi.Input[Union['_provider.PermissionGrantArgs', '_provider.PermissionGrantArgsDict', '_provider.outputs.PermissionGrant']]]]] = None,
+                 permissions: pulumi.Input[Optional[Sequence[pulumi.Input[Union['PermissionGrantArgs', 'PermissionGrantArgsDict', 'outputs.PermissionGrant']]]]] = None,
                  __props__=None):
         opts = pulumi.ResourceOptions.merge(_utilities.get_resource_opts_defaults(), opts)
         if not isinstance(opts, pulumi.ResourceOptions):
@@ -163,6 +164,6 @@ class PermissionScheme(pulumi.CustomResource):
 
     @_builtins.property
     @pulumi.getter
-    def permissions(self) -> pulumi.Output[Sequence['_provider.outputs.PermissionGrant']]:
+    def permissions(self) -> pulumi.Output[Sequence['outputs.PermissionGrant']]:
         return pulumi.get(self, "permissions")
 

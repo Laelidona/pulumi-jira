@@ -442,6 +442,7 @@ type PermissionGrant struct {
 
 // Annotate documents the grant.
 func (g *PermissionGrant) Annotate(a infer.Annotator) {
+	a.SetToken("index", "PermissionGrant")
 	a.Describe(&g.Permission, "Permission key, for example BROWSE_PROJECTS or ADMINISTER_PROJECTS.")
 	a.Describe(&g.HolderType, "Holder type, for example group, projectRole, user, applicationRole, projectLead, reporter, assignee or anyone.")
 	a.Describe(&g.HolderParameter, "Holder value: group id for group, role id for projectRole, account id for user; omit for holder types without one.")
