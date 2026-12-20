@@ -19,4 +19,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Acceptance tests (`make acceptance`, build tag `acceptance`) against a real test site (TEST-1091).
 - `Priority` sends Jira's built-in medium icon when `avatarId` is unset (Jira requires an icon) and, on delete, first removes the priority from the priority schemes that hold it, mapping its issues to each scheme's default (TEST-1091).
 - The client always sends `Content-Type: application/json`; JSM answers 415 to bodiless DELETEs without it (TEST-1091).
+- Release pipeline: every merge to `main` with user-facing changes cuts a release (version from Conventional Commits, notes from `[Unreleased]`), publishes plugin binaries for Linux, macOS and Windows (amd64 and arm64) under the names Pulumi downloads, and attaches the Python SDK wheel (TEST-1091).
 - Generated Python SDK `pulumi_jira` under `sdk/python` and a CI check that it matches the schema (TEST-1091).

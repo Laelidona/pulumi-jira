@@ -125,3 +125,15 @@ Read-only (GET calls). It checks that the token is accepted through `api.atlassi
 
 Run the real API tests with `make acceptance` once the settings are exported. Organization links and request types need the account to be a Jira Service Management agent. Those two tests are skipped unless `PULUMI_JIRA_TEST_JSM_AGENT=true` is set.
 
+## Releases
+
+Every merge to `main` that has user-facing changes releases automatically (`.github/workflows/release.yml`):
+
+- The version comes from Conventional Commits since the last tag: `feat` gives a minor bump, `!` or `BREAKING CHANGE` a major one, anything else a patch.
+- The `[Unreleased]` section of `CHANGELOG.md` becomes the release notes. Commits with no user-facing change (docs, tests, CI only, with an empty `[Unreleased]`) do not release.
+- The release bot commits the changelog and pushes the `vX.Y.Z` tag. Its key is only available to the `release` environment, from `main`.
+- goreleaser publishes `pulumi-resource-jira-vX.Y.Z-<os>-<arch>.tar.gz` for Linux, macOS and Windows (amd64 and arm64). Pulumi downloads these automatically.
+- The `pulumi_jira` Python wheel is attached to the release. Install it with `pip install <wheel URL from the release page>`.
+
+Contributors only add bullets under `[Unreleased]` and use Conventional Commit messages. Never bump versions or tag by hand.
+

@@ -1,0 +1,108 @@
+name: release
+
+# Every merge to main releases, like the other Laelidona repositories:
+# the version comes from Conventional Commits since the last tag, the
+# [Unreleased] CHANGELOG section becomes the release notes, and the
+# velmios-release-bot App (the ruleset bypass actor) pushes the release
+# commit and tag. Commits with no user-facing change (docs, test, ci, chore
+# only, empty [Unreleased]) do not release.
+#
+# The scripts in .github/release are copies of Laelidona/github-actions
+# release-prepare and push-release: that repository is private, so this
+# public repository cannot call its actions.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: ${{ !startsWith(github.event.head_commit.message, 'chore(release):') }}
+    # Public repository: GitHub-hosted runner only, never the self-hosted pool.
+    runs-on: ubuntu-latest
+    # The release App key lives in this environment, which only main can use.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Mint release bot token
+        id: app-token
+        uses: actions/create-github-app-token@v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_PRIVATE_KEY }}
+          permission-contents: write
+
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          token: ${{ steps.app-token.outputs.token }}
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Lint and test
+        run: make lint test
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Prepare release (version, CHANGELOG)
+        id: prepare
+        env:
+          INPUT_ON_EMPTY: skip
+        run: python3 .github/release/release_prepare.py
+
+      - name: Commit, tag and push release
+        id: publish
+        if: steps.prepare.outputs.released == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.prepare.outputs.version }}
+        run: bash .github/release/push_release.sh
+
+      - name: Release notes
+        if: steps.publish.outputs.released == 'true'
+        run: python3 .github/release/release_notes.py "${{ steps.prepare.outputs.version }}" > "$RUNNER_TEMP/notes.md"
+
+      - name: Build binaries and publish the GitHub release
+        if: steps.publish.outputs.released == 'true'
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean --release-notes ${{ runner.temp }}/notes.md
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Build the Python SDK wheel
+        if: steps.publish.outputs.released == 'true'
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          curl -fsSL https://get.pulumi.com | sh -s -- --version 3.281.0
+          export PATH="$HOME/.pulumi/bin:$PATH"
+          make sdk VERSION="$VERSION"
+          python3 -m pip install --quiet build
+          python3 -m build --wheel --outdir "$RUNNER_TEMP/wheel" sdk/python
+
+      - name: Attach the wheel to the release
+        if: steps.publish.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ steps.prepare.outputs.tag }}" "$RUNNER_TEMP"/wheel/*.whl
