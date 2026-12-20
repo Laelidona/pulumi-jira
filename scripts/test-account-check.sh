@@ -69,7 +69,7 @@ if [[ "$s" == 200 && "$desk" == *"#"* ]]; then
 fi
 
 s="$(get "$GATEWAY/automation/public/jira/$JIRA_CLOUD_ID/rest/v1/rule/summary?limit=1")"
-check "Automation API" optional "$s" "$( [[ $s == 200 ]] || echo 'AutomationRule tests need another token type')"
+check "Automation API" optional "$s" "$( [[ $s == 200 ]] || echo 'expected with scoped tokens (Atlassian JRACLOUD-95867)')"
 
 echo
 if [[ $fail == 0 ]]; then

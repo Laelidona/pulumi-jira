@@ -66,7 +66,7 @@ class AutomationRule(pulumi.CustomResource):
                  rule: pulumi.Input[Optional[_builtins.str]] = None,
                  __props__=None):
         """
-        A Jira Automation rule (Automation REST API v1, through the site gateway; API-token auth only). The id is the rule UUID. Refresh detects deletion and the enabled state, not edits made in the rule builder. Delete disables the rule first, since Jira only deletes disabled rules.
+        A Jira Automation rule (Automation REST API v1, through the site gateway; API-token auth only). The id is the rule UUID. Refresh detects deletion and the enabled state, not edits made in the rule builder. Delete disables the rule first, since Jira only deletes disabled rules. The Automation API rejects scoped API tokens (including service account tokens), so use a classic API token; this resource is not yet verified against a real site.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
@@ -80,7 +80,7 @@ class AutomationRule(pulumi.CustomResource):
                  args: AutomationRuleArgs,
                  opts: Optional[pulumi.ResourceOptions] = None):
         """
-        A Jira Automation rule (Automation REST API v1, through the site gateway; API-token auth only). The id is the rule UUID. Refresh detects deletion and the enabled state, not edits made in the rule builder. Delete disables the rule first, since Jira only deletes disabled rules.
+        A Jira Automation rule (Automation REST API v1, through the site gateway; API-token auth only). The id is the rule UUID. Refresh detects deletion and the enabled state, not edits made in the rule builder. Delete disables the rule first, since Jira only deletes disabled rules. The Automation API rejects scoped API tokens (including service account tokens), so use a classic API token; this resource is not yet verified against a real site.
 
         :param str resource_name: The name of the resource.
         :param AutomationRuleArgs args: The arguments to use to populate this resource's properties.

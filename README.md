@@ -39,7 +39,7 @@ Only what Atlassian's public APIs can write. Create the service desk itself with
 | `ServiceDeskOrganizationLink` | `/rest/servicedeskapi/servicedesk/{id}/organization` | Gives an organization access to a service desk. Id is `<serviceDeskId>/<organizationId>`. |
 | `RequestType` | `/rest/servicedeskapi/servicedesk/{id}/requesttype` | **Create and delete are experimental** in Atlassian's API (sent with `X-ExperimentalApi: opt-in`); delete works on company-managed projects only. No update call, so **any change recreates it** with a new id. A new request type is in no portal group, so customers only see it once an admin adds it to a group in the UI (`groupIds` output). |
 | `FormTemplate` | Forms API `/project/{project}/form` | Design and publishing settings as JSON strings. Refresh detects deletion, not edits in the form builder. Id is `<project>/<formId>`. |
-| `AutomationRule` | Automation API `/rest/v1/rule` | Rule as a JSON string (export one to start), `enabled` defaults to true. Refresh detects deletion and the enabled state, not builder edits. Delete disables the rule first. |
+| `AutomationRule` | Automation API `/rest/v1/rule` | Rule as a JSON string (export one to start), `enabled` defaults to true. Refresh detects deletion and the enabled state, not builder edits. Delete disables the rule first. **Not verified against a real site:** the Automation API rejects scoped tokens, including service account tokens (`401 scope does not match`, Atlassian JRACLOUD-95867), so it needs a classic API token. |
 
 Still manual (no public write API): queues, SLAs and calendars, portal name/logo/announcement, request type groups and fields, email channel, approvals, canned responses. For on-call (teams, schedules, escalations) use Atlassian's official `atlassian-operations` Terraform provider.
 
@@ -121,7 +121,7 @@ The setup script:
 scripts/test-account-check.sh
 ```
 
-Read-only (GET calls). It checks that the token is accepted through `api.atlassian.com`, that the account is a Jira administrator and a JSM agent, and that the Forms and Automation APIs answer. It then prints how to export the settings for the provider. Service account tokens are scoped, so run the provider with `JIRA_USE_API_GATEWAY=true`. The Automation API documents no token scopes: if its check fails, `AutomationRule` cannot be tested with this account.
+Read-only (GET calls). It checks that the token is accepted through `api.atlassian.com`, that the account is a Jira administrator and a JSM agent, and that the Forms and Automation APIs answer. It then prints how to export the settings for the provider. Service account tokens are scoped, so run the provider with `JIRA_USE_API_GATEWAY=true`. The Automation API rejects scoped tokens (Atlassian JRACLOUD-95867), so its check warns with a service account and `AutomationRule` has no acceptance test.
 
 Run the real API tests with `make acceptance` once the settings are exported. Organization links and request types need the account to be a Jira Service Management agent. Those two tests are skipped unless `PULUMI_JIRA_TEST_JSM_AGENT=true` is set.
 

@@ -474,7 +474,8 @@ type AutomationRuleState struct {
 func (r *AutomationRule) Annotate(a infer.Annotator) {
 	a.SetToken("index", "AutomationRule")
 	a.Describe(r, "A Jira Automation rule (Automation REST API v1, through the site gateway; API-token auth only). The id is the rule UUID. "+
-		"Refresh detects deletion and the enabled state, not edits made in the rule builder. Delete disables the rule first, since Jira only deletes disabled rules.")
+		"Refresh detects deletion and the enabled state, not edits made in the rule builder. Delete disables the rule first, since Jira only deletes disabled rules. "+
+		"The Automation API rejects scoped API tokens (including service account tokens), so use a classic API token; this resource is not yet verified against a real site.")
 }
 
 // Annotate documents the inputs.
