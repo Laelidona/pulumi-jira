@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Customer support resources `ServiceDeskOrganization`, `ServiceDeskOrganizationLink`, `RequestType` (experimental Atlassian API, replace-only), `FormTemplate` and `AutomationRule`, with config `cloudId` and `apiGatewayUrl` (TEST-1091).
 - Config `useApiGateway` routes Jira and JSM calls through `api.atlassian.com/ex/jira/{cloudId}`, which scoped API tokens such as service account tokens require. Automation calls now use the documented `api.atlassian.com/automation/public/jira/{cloudId}` path (TEST-1091).
 - `scripts/test-account-bootstrap.sh` (Vault login, then setup or check), `scripts/test-account-setup.sh` and `scripts/test-account-check.sh` to set up and check the test service account, stored in Vault (TEST-1091).
+- `test-account-check.sh` checks the Jira Service Management agent licence (TEST-1091).
 - Acceptance tests (`make acceptance`, build tag `acceptance`) against a real test site (TEST-1091).
 - `Priority` sends Jira's built-in medium icon when `avatarId` is unset (Jira requires an icon) and, on delete, first removes the priority from the priority schemes that hold it, mapping its issues to each scheme's default (TEST-1091).
 - The client always sends `Content-Type: application/json`; JSM answers 415 to bodiless DELETEs without it (TEST-1091).

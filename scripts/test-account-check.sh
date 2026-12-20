@@ -47,6 +47,11 @@ check() { # name required status detail
 s="$(get "$JIRA/rest/api/3/myself")"
 check "token accepted (myself)" required "$s" "$( [[ $s == 200 ]] && field 'd.get("displayName","")+" accountType="+d.get("accountType","")')"
 
+s="$(get "$JIRA/rest/api/3/myself?expand=applicationRoles")"
+roles=""; [[ "$s" == 200 ]] && roles="$(field '" ".join(r["key"] for r in d.get("applicationRoles",{}).get("items",[]))')"
+[[ " $roles " == *" jira-servicedesk "* ]] || s="no role"
+check "JSM agent licence (jira-servicedesk)" optional "$s" "$( [[ $s == 200 ]] && echo yes || echo "roles: ${roles:-none}; organization links and request types need it")"
+
 s="$(get "$JIRA/rest/api/3/mypermissions?permissions=ADMINISTER")"
 check "Jira administrator" required "$s" "$( [[ $s == 200 ]] && field '"yes" if d["permissions"]["ADMINISTER"]["havePermission"] else "NO: give the account the Jira Administrator role"')"
 
@@ -55,12 +60,12 @@ check "admin read (priorities)" required "$s" ""
 
 s="$(get "$JIRA/rest/servicedeskapi/servicedesk")"
 desk=""; [[ "$s" == 200 ]] && desk="$(field '",".join(v["projectKey"]+"#"+v["id"] for v in d["values"]) or "none yet"')"
-check "JSM agent (service desks)" required "$s" "$desk"
+check "JSM API (service desks)" required "$s" "$desk"
 
 if [[ "$s" == 200 && "$desk" == *"#"* ]]; then
   key="${desk%%#*}"
   s="$(get "$GATEWAY/jira/forms/cloud/$JIRA_CLOUD_ID/project/$key/form")"
-  check "Forms API (project $key)" optional "$s" ""
+  check "Forms API (project $key)" optional "$s" "$( [[ $s == 404 ]] && echo "no access to $key; the acceptance tests use their own project")"
 fi
 
 s="$(get "$GATEWAY/automation/public/jira/$JIRA_CLOUD_ID/rest/v1/rule/summary?limit=1")"
