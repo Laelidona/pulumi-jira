@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
 # Read-only check that the pulumi-jira test service account works. Makes GET
-# calls only. Reads ~/.config/pulumi-jira/test.env and the Keychain token that
-# scripts/test-account-setup.sh stored. Exit code is non-zero if a required
-# check fails.
+# calls only. Reads the Vault secret scripts/test-account-setup.sh wrote.
+# Exit code is non-zero if a required check fails.
+#
+# Usage: PULUMI_JIRA_VAULT_PATH=<kv-mount>/<name> scripts/test-account-check.sh
 set -euo pipefail
 
-KEYCHAIN_SERVICE="pulumi-jira-test"
-ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/pulumi-jira/test.env"
+VAULT_PATH="${PULUMI_JIRA_VAULT_PATH:-secret/pulumi-jira-test}"
 PROTECTED_SITES="velmios.atlassian.net ${PULUMI_JIRA_PROTECTED_SITES:-}"
 GATEWAY="${JIRA_API_GATEWAY_URL:-https://api.atlassian.com}"
 
 die() { echo "error: $*" >&2; exit 1; }
 
-[[ -f "$ENV_FILE" ]] || die "$ENV_FILE not found: run scripts/test-account-setup.sh first"
-# shellcheck disable=SC1090
-source "$ENV_FILE"
+command -v vault >/dev/null || die "the vault CLI is required"
+secret="$(vault kv get -format=json "$VAULT_PATH" 2>/dev/null)" || die "cannot read $VAULT_PATH from Vault (VAULT_ADDR set? logged in?)"
+kv() { python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["data"][sys.argv[1]])' "$1" <<<"$secret"; }
+JIRA_SITE_URL="$(kv site)"; JIRA_EMAIL="$(kv email)"; JIRA_CLOUD_ID="$(kv cloudId)"; token="$(kv apiToken)"
+unset secret
 host="${JIRA_SITE_URL#https://}"
 for p in $PROTECTED_SITES; do
   [[ "$host" == "$p" ]] && die "$host is a protected (production) site; refusing."
 done
-token="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$JIRA_EMAIL" -w 2>/dev/null)" \
-  || die "no Keychain item (service $KEYCHAIN_SERVICE, account $JIRA_EMAIL)"
 
 echo "Site:     $JIRA_SITE_URL"
 echo "Cloud id: $JIRA_CLOUD_ID"
@@ -69,8 +69,9 @@ check "Automation API" optional "$s" "$( [[ $s == 200 ]] || echo 'AutomationRule
 echo
 if [[ $fail == 0 ]]; then
   echo "Ready. Run the provider against this site with:"
-  echo "  set -a; source $ENV_FILE; set +a"
-  echo "  export JIRA_API_TOKEN=\"\$(security find-generic-password -s $KEYCHAIN_SERVICE -a \"\$JIRA_EMAIL\" -w)\""
+  echo "  export JIRA_USE_API_GATEWAY=true"
+  echo "  for f in site:JIRA_SITE_URL email:JIRA_EMAIL cloudId:JIRA_CLOUD_ID apiToken:JIRA_API_TOKEN; do"
+  echo "    export \"\${f#*:}=\$(vault kv get -field=\"\${f%%:*}\" $VAULT_PATH)\"; done"
 else
   echo "Not ready: fix the FAIL lines above (roles or token scopes)."
 fi

@@ -5,21 +5,25 @@
 # (only Atlassian Administration can), so this script:
 #   1. checks the site is not production and looks up its cloud id,
 #   2. prints the exact admin steps and token scopes, and opens the admin page,
-#   3. stores the token in the macOS Keychain (the Keychain prompts for it: the
-#      token never passes through this script, argv or shell history),
-#   4. writes the non-secret settings to ~/.config/pulumi-jira/test.env,
-#   5. runs scripts/test-account-check.sh.
+#   3. stores the token and the site settings in one Vault KV secret (the token
+#      is read with a hidden prompt and sent to vault on stdin: never on argv,
+#      in shell history or on screen),
+#   4. runs scripts/test-account-check.sh.
 #
-# Usage: scripts/test-account-setup.sh https://<test-site>.atlassian.net
+# Needs a logged-in vault CLI (VAULT_ADDR set, write access to the path).
+# Usage: PULUMI_JIRA_VAULT_PATH=<kv-mount>/<name> scripts/test-account-setup.sh https://<test-site>.atlassian.net
 set -euo pipefail
 
-KEYCHAIN_SERVICE="pulumi-jira-test"
-ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/pulumi-jira/test.env"
+VAULT_PATH="${PULUMI_JIRA_VAULT_PATH:-secret/pulumi-jira-test}"
 # Sites the tests must never touch. Extend with PULUMI_JIRA_PROTECTED_SITES (space-separated hosts).
 PROTECTED_SITES="velmios.atlassian.net ${PULUMI_JIRA_PROTECTED_SITES:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 die() { echo "error: $*" >&2; exit 1; }
+
+command -v vault >/dev/null || die "the vault CLI is required"
+[[ -n "${VAULT_ADDR:-}" ]] || die "set VAULT_ADDR"
+vault token lookup >/dev/null 2>&1 || die "vault is not logged in (vault login)"
 
 site="${1:-}"
 [[ -n "$site" ]] || read -r -p "Test site URL (https://<name>.atlassian.net): " site
@@ -68,29 +72,21 @@ echo
 
 if [[ "$(uname)" == "Darwin" ]]; then
   read -r -p "Open admin.atlassian.com now? [y/N] " ans
-  [[ "$ans" =~ ^[Yy]$ ]] && open "https://admin.atlassian.com"
+  if [[ "$ans" =~ ^[Yy]$ ]]; then open "https://admin.atlassian.com"; fi
 fi
 
 read -r -p "Press Enter once the service account and token exist..." _
 read -r -p "Service account email (ends with @serviceaccount.atlassian.com): " email
 [[ "$email" == *@* ]] || die "not an email: $email"
 
-echo
-echo "The Keychain now asks for the token: paste it there (input is hidden)."
-# -w as the last option makes security(1) prompt for the secret itself.
-security add-generic-password -U -s "$KEYCHAIN_SERVICE" -a "$email" -l "pulumi-jira test token ($host)" -w
+read -r -s -p "API token (hidden): " token; echo
+[[ -n "$token" ]] || die "empty token"
 
-mkdir -p "$(dirname "$ENV_FILE")"
-umask 077
-cat > "$ENV_FILE" <<ENV
-# pulumi-jira acceptance test settings (no secrets: the token is in the Keychain,
-# service "$KEYCHAIN_SERVICE", account "$email").
-JIRA_SITE_URL=$site
-JIRA_EMAIL=$email
-JIRA_CLOUD_ID=$cloud_id
-JIRA_USE_API_GATEWAY=true
-ENV
-echo "Wrote $ENV_FILE"
+# kv put reads a value of "-" from stdin, so the token stays off the command line.
+printf '%s' "$token" | vault kv put "$VAULT_PATH" \
+  site="$site" email="$email" cloudId="$cloud_id" apiToken=- >/dev/null
+unset token
+echo "Stored in Vault at $VAULT_PATH (fields site, email, cloudId, apiToken)."
 echo
 
 exec "$HERE/test-account-check.sh"
