@@ -34,6 +34,7 @@ type fakeJira struct {
 	rules        map[string]map[string]any
 	experimental []string
 	tenantCalls  int
+	gatewayCalls int
 }
 
 // numeric collections answer ids as JSON numbers, like Jira does.
@@ -118,6 +119,10 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-ExperimentalApi") == "opt-in" {
 		f.experimental = append(f.experimental, r.Method+" "+r.URL.Path)
 	}
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/ex/jira/cloud-1"); ok {
+		f.gatewayCalls++
+		r.URL.Path = rest
+	}
 	switch {
 	case r.URL.Path == "/_edge/tenant_info":
 		f.tenantCalls++
@@ -129,8 +134,8 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/jira/forms/cloud/cloud-1/"):
 		f.serveForms(w, r, strings.Split(strings.TrimPrefix(r.URL.Path, "/jira/forms/cloud/cloud-1/"), "/"))
 		return
-	case strings.HasPrefix(r.URL.Path, "/gateway/api/automation/public/jira/cloud-1/rest/v1/"):
-		f.serveAutomation(w, r, strings.Split(strings.TrimPrefix(r.URL.Path, "/gateway/api/automation/public/jira/cloud-1/rest/v1/"), "/"))
+	case strings.HasPrefix(r.URL.Path, "/automation/public/jira/cloud-1/rest/v1/"):
+		f.serveAutomation(w, r, strings.Split(strings.TrimPrefix(r.URL.Path, "/automation/public/jira/cloud-1/rest/v1/"), "/"))
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/rest/api/3/")

@@ -51,7 +51,8 @@ Still manual (no public write API): queues, SLAs and calendars, portal name/logo
 | `jira:email` | `JIRA_EMAIL` | Atlassian account that owns the token |
 | `jira:apiToken` | `JIRA_API_TOKEN` | Secret |
 | `jira:cloudId` | `JIRA_CLOUD_ID` | Only for `FormTemplate` and `AutomationRule`; read from the site's `/_edge/tenant_info` when unset |
-| `jira:apiGatewayUrl` | `JIRA_API_GATEWAY_URL` | Forms API gateway, default `https://api.atlassian.com` |
+| `jira:apiGatewayUrl` | `JIRA_API_GATEWAY_URL` | Atlassian API gateway, default `https://api.atlassian.com` |
+| `jira:useApiGateway` | `JIRA_USE_API_GATEWAY=true` | Call Jira through `<gateway>/ex/jira/<cloudId>`. Required for scoped API tokens (service accounts) |
 
 The client retries HTTP 429 and 503, honouring `Retry-After`, follows paginated lists, and waits for Jira's asynchronous tasks.
 

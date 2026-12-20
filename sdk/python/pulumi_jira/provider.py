@@ -23,15 +23,17 @@ class ProviderArgs:
                  api_token: pulumi.Input[Optional[_builtins.str]] = None,
                  cloud_id: pulumi.Input[Optional[_builtins.str]] = None,
                  email: pulumi.Input[Optional[_builtins.str]] = None,
-                 site_url: pulumi.Input[Optional[_builtins.str]] = None):
+                 site_url: pulumi.Input[Optional[_builtins.str]] = None,
+                 use_api_gateway: pulumi.Input[Optional[_builtins.bool]] = None):
         """
         The set of arguments for constructing a Provider resource.
 
-        :param pulumi.Input[_builtins.str] api_gateway_url: Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+        :param pulumi.Input[_builtins.str] api_gateway_url: Atlassian API gateway, used by the Forms and Automation APIs and by useApiGateway. Defaults to https://api.atlassian.com.
         :param pulumi.Input[_builtins.str] api_token: Atlassian API token. Falls back to JIRA_API_TOKEN.
         :param pulumi.Input[_builtins.str] cloud_id: Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
         :param pulumi.Input[_builtins.str] email: Atlassian account email that owns the API token. Falls back to JIRA_EMAIL.
         :param pulumi.Input[_builtins.str] site_url: Jira Cloud site URL, for example https://example.atlassian.net. Falls back to JIRA_SITE_URL.
+        :param pulumi.Input[_builtins.bool] use_api_gateway: Send Jira and JSM calls through <apiGatewayUrl>/ex/jira/<cloudId> instead of the site URL. Required for scoped API tokens, such as service account tokens. Falls back to JIRA_USE_API_GATEWAY=true.
         """
         if api_gateway_url is not None:
             pulumi.set(__self__, "api_gateway_url", api_gateway_url)
@@ -43,12 +45,14 @@ class ProviderArgs:
             pulumi.set(__self__, "email", email)
         if site_url is not None:
             pulumi.set(__self__, "site_url", site_url)
+        if use_api_gateway is not None:
+            pulumi.set(__self__, "use_api_gateway", use_api_gateway)
 
     @_builtins.property
     @pulumi.getter(name="apiGatewayUrl")
     def api_gateway_url(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+        Atlassian API gateway, used by the Forms and Automation APIs and by useApiGateway. Defaults to https://api.atlassian.com.
         """
         return pulumi.get(self, "api_gateway_url")
 
@@ -104,6 +108,18 @@ class ProviderArgs:
     def site_url(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "site_url", value)
 
+    @_builtins.property
+    @pulumi.getter(name="useApiGateway")
+    def use_api_gateway(self) -> pulumi.Input[Optional[_builtins.bool]]:
+        """
+        Send Jira and JSM calls through <apiGatewayUrl>/ex/jira/<cloudId> instead of the site URL. Required for scoped API tokens, such as service account tokens. Falls back to JIRA_USE_API_GATEWAY=true.
+        """
+        return pulumi.get(self, "use_api_gateway")
+
+    @use_api_gateway.setter
+    def use_api_gateway(self, value: pulumi.Input[Optional[_builtins.bool]]):
+        pulumi.set(self, "use_api_gateway", value)
+
 
 @pulumi.type_token("pulumi:providers:jira")
 class Provider(pulumi.ProviderResource):
@@ -116,17 +132,19 @@ class Provider(pulumi.ProviderResource):
                  cloud_id: pulumi.Input[Optional[_builtins.str]] = None,
                  email: pulumi.Input[Optional[_builtins.str]] = None,
                  site_url: pulumi.Input[Optional[_builtins.str]] = None,
+                 use_api_gateway: pulumi.Input[Optional[_builtins.bool]] = None,
                  __props__=None):
         """
         Create a Jira resource with the given unique name, props, and options.
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
-        :param pulumi.Input[_builtins.str] api_gateway_url: Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+        :param pulumi.Input[_builtins.str] api_gateway_url: Atlassian API gateway, used by the Forms and Automation APIs and by useApiGateway. Defaults to https://api.atlassian.com.
         :param pulumi.Input[_builtins.str] api_token: Atlassian API token. Falls back to JIRA_API_TOKEN.
         :param pulumi.Input[_builtins.str] cloud_id: Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
         :param pulumi.Input[_builtins.str] email: Atlassian account email that owns the API token. Falls back to JIRA_EMAIL.
         :param pulumi.Input[_builtins.str] site_url: Jira Cloud site URL, for example https://example.atlassian.net. Falls back to JIRA_SITE_URL.
+        :param pulumi.Input[_builtins.bool] use_api_gateway: Send Jira and JSM calls through <apiGatewayUrl>/ex/jira/<cloudId> instead of the site URL. Required for scoped API tokens, such as service account tokens. Falls back to JIRA_USE_API_GATEWAY=true.
         """
         ...
     @overload
@@ -157,6 +175,7 @@ class Provider(pulumi.ProviderResource):
                  cloud_id: pulumi.Input[Optional[_builtins.str]] = None,
                  email: pulumi.Input[Optional[_builtins.str]] = None,
                  site_url: pulumi.Input[Optional[_builtins.str]] = None,
+                 use_api_gateway: pulumi.Input[Optional[_builtins.bool]] = None,
                  __props__=None):
         opts = pulumi.ResourceOptions.merge(_utilities.get_resource_opts_defaults(), opts)
         if not isinstance(opts, pulumi.ResourceOptions):
@@ -171,6 +190,7 @@ class Provider(pulumi.ProviderResource):
             __props__.__dict__["cloud_id"] = cloud_id
             __props__.__dict__["email"] = email
             __props__.__dict__["site_url"] = site_url
+            __props__.__dict__["use_api_gateway"] = pulumi.Output.from_input(use_api_gateway).apply(pulumi.runtime.to_json) if use_api_gateway is not None else None
         secret_opts = pulumi.ResourceOptions(additional_secret_outputs=["apiToken"])
         opts = pulumi.ResourceOptions.merge(opts, secret_opts)
         super(Provider, __self__).__init__(
@@ -183,7 +203,7 @@ class Provider(pulumi.ProviderResource):
     @pulumi.getter(name="apiGatewayUrl")
     def api_gateway_url(self) -> pulumi.Output[Optional[_builtins.str]]:
         """
-        Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+        Atlassian API gateway, used by the Forms and Automation APIs and by useApiGateway. Defaults to https://api.atlassian.com.
         """
         return pulumi.get(self, "api_gateway_url")
 

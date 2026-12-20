@@ -16,7 +16,7 @@ from .. import _utilities
 
 apiGatewayUrl: Optional[str]
 """
-Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+Atlassian API gateway, used by the Forms and Automation APIs and by useApiGateway. Defaults to https://api.atlassian.com.
 """
 
 apiToken: Optional[str]
@@ -37,5 +37,10 @@ Atlassian account email that owns the API token. Falls back to JIRA_EMAIL.
 siteUrl: Optional[str]
 """
 Jira Cloud site URL, for example https://example.atlassian.net. Falls back to JIRA_SITE_URL.
+"""
+
+useApiGateway: Optional[bool]
+"""
+Send Jira and JSM calls through <apiGatewayUrl>/ex/jira/<cloudId> instead of the site URL. Required for scoped API tokens, such as service account tokens. Falls back to JIRA_USE_API_GATEWAY=true.
 """
 

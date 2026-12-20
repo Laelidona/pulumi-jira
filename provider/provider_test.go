@@ -499,3 +499,26 @@ func TestCloudIDFromConfigSkipsTenantInfo(t *testing.T) {
 	create(t, server, "AutomationRule", map[string]any{"rule": `{"name":"x"}`})
 	assert.Equal(t, 0, fake.tenantCalls)
 }
+
+func TestUseAPIGatewayRoutesThroughExJira(t *testing.T) {
+	fake, url := newFakeJira(t)
+	prov, err := New()
+	require.NoError(t, err)
+	server, err := integration.NewServer(context.Background(), Name, semver.MustParse("0.0.1"), integration.WithProvider(prov))
+	require.NoError(t, err)
+	require.NoError(t, server.Configure(p.ConfigureRequest{Args: property.NewMap(map[string]property.Value{
+		"siteUrl": property.New(url), "email": property.New("bot@example.com"), "apiToken": property.New("token"),
+		"apiGatewayUrl": property.New(url), "useApiGateway": property.New(true),
+	})}))
+	assert.Equal(t, 1, fake.tenantCalls, "cloud id resolved at configure")
+
+	// Platform API, including an async task whose Location is followed through the gateway.
+	created := create(t, server, "Priority", map[string]any{"name": "Urgent", "statusColor": "#FF5630"})
+	urn := presource.NewURN("test", "provider", "", token("Priority"), "Priority")
+	require.NoError(t, server.Delete(p.DeleteRequest{ID: created.ID, Urn: urn, Properties: created.Properties}))
+	assert.Equal(t, 0, fake.count("priority"))
+	// JSM API.
+	create(t, server, "ServiceDeskOrganization", map[string]any{"name": "Acme"})
+	// create + delete + 2 task polls + organization
+	assert.Equal(t, 5, fake.gatewayCalls)
+}

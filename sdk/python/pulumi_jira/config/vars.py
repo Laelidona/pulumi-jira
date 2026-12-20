@@ -23,7 +23,7 @@ class _ExportableConfig(types.ModuleType):
     @_builtins.property
     def api_gateway_url(self) -> Optional[str]:
         """
-        Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+        Atlassian API gateway, used by the Forms and Automation APIs and by useApiGateway. Defaults to https://api.atlassian.com.
         """
         return __config__.get('apiGatewayUrl')
 
@@ -54,4 +54,11 @@ class _ExportableConfig(types.ModuleType):
         Jira Cloud site URL, for example https://example.atlassian.net. Falls back to JIRA_SITE_URL.
         """
         return __config__.get('siteUrl')
+
+    @_builtins.property
+    def use_api_gateway(self) -> Optional[bool]:
+        """
+        Send Jira and JSM calls through <apiGatewayUrl>/ex/jira/<cloudId> instead of the site URL. Required for scoped API tokens, such as service account tokens. Falls back to JIRA_USE_API_GATEWAY=true.
+        """
+        return __config__.get_bool('useApiGateway')
 
