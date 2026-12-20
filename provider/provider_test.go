@@ -519,6 +519,6 @@ func TestUseAPIGatewayRoutesThroughExJira(t *testing.T) {
 	assert.Equal(t, 0, fake.count("priority"))
 	// JSM API.
 	create(t, server, "ServiceDeskOrganization", map[string]any{"name": "Acme"})
-	// create + delete + 2 task polls + organization
-	assert.Equal(t, 5, fake.gatewayCalls)
+	// create + scheme list + scheme update + delete + 2 task polls + organization
+	assert.Equal(t, 7, fake.gatewayCalls)
 }

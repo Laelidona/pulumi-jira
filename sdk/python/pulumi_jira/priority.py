@@ -27,7 +27,7 @@ class PriorityArgs:
         The set of arguments for constructing a Priority resource.
 
         :param pulumi.Input[_builtins.str] status_color: Hex colour, for example #FF5630.
-        :param pulumi.Input[_builtins.int] avatar_id: Priority icon avatar id (replaces the sunset iconUrl).
+        :param pulumi.Input[_builtins.int] avatar_id: Priority icon avatar id. When unset, Jira's built-in medium priority icon is used (Jira requires an icon).
         """
         pulumi.set(__self__, "name", name)
         pulumi.set(__self__, "status_color", status_color)
@@ -61,7 +61,7 @@ class PriorityArgs:
     @pulumi.getter(name="avatarId")
     def avatar_id(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        Priority icon avatar id (replaces the sunset iconUrl).
+        Priority icon avatar id. When unset, Jira's built-in medium priority icon is used (Jira requires an icon).
         """
         return pulumi.get(self, "avatar_id")
 
@@ -95,7 +95,7 @@ class Priority(pulumi.CustomResource):
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
-        :param pulumi.Input[_builtins.int] avatar_id: Priority icon avatar id (replaces the sunset iconUrl).
+        :param pulumi.Input[_builtins.int] avatar_id: Priority icon avatar id. When unset, Jira's built-in medium priority icon is used (Jira requires an icon).
         :param pulumi.Input[_builtins.str] status_color: Hex colour, for example #FF5630.
         """
         ...
@@ -181,7 +181,7 @@ class Priority(pulumi.CustomResource):
     @pulumi.getter(name="avatarId")
     def avatar_id(self) -> pulumi.Output[Optional[_builtins.int]]:
         """
-        Priority icon avatar id (replaces the sunset iconUrl).
+        Priority icon avatar id. When unset, Jira's built-in medium priority icon is used (Jira requires an icon).
         """
         return pulumi.get(self, "avatar_id")
 

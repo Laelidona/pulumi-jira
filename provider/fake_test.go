@@ -35,6 +35,7 @@ type fakeJira struct {
 	experimental []string
 	tenantCalls  int
 	gatewayCalls int
+	unschemed    map[string]bool
 }
 
 // numeric collections answer ids as JSON numbers, like Jira does.
@@ -45,7 +46,7 @@ func newFakeJira(t *testing.T) (*fakeJira, string) {
 	f := &fakeJira{nextID: 10000, objects: map[string]map[string]map[string]any{}, tabs: map[string]map[string]string{},
 		schemeTypes: map[string][]string{}, contexts: map[string]map[string]any{}, taskPolls: map[string]int{},
 		orgs: map[string]string{}, deskOrgs: map[string][]string{}, requestTypes: map[string]map[string]any{},
-		forms: map[string]map[string]any{}, rules: map[string]map[string]any{}}
+		forms: map[string]map[string]any{}, rules: map[string]map[string]any{}, unschemed: map[string]bool{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv.URL
@@ -216,9 +217,34 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 			status = "COMPLETE"
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": parts[1], "status": status})
+	// --- priority schemes: like Jira, every priority sits in the default scheme until removed.
+	case coll == "priorityscheme" && len(parts) == 1 && r.Method == http.MethodGet:
+		prios := []any{}
+		for id := range f.objects["priority"] {
+			if !f.unschemed[id] {
+				prios = append(prios, map[string]any{"id": id})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"isLast": true, "values": []any{
+			map[string]any{"id": "10124", "isDefault": true, "defaultPriorityId": "3", "priorities": map[string]any{"values": prios, "isLast": true}},
+		}})
+	case coll == "priorityscheme" && len(parts) == 2 && r.Method == http.MethodPut:
+		if _, ok := body["mappings"].(map[string]any)["in"]; !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"errors": map[string]any{"mappings": "in mappings required"}})
+			return
+		}
+		remove, _ := body["priorities"].(map[string]any)["remove"].(map[string]any)
+		for _, id := range remove["ids"].([]any) {
+			f.unschemed[strconv.Itoa(int(id.(float64)))] = true
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case coll == "priority" && len(parts) == 2 && r.Method == http.MethodDelete:
 		if _, ok := store[parts[1]]; !ok {
 			notFound()
+			return
+		}
+		if !f.unschemed[parts[1]] {
+			writeJSON(w, http.StatusConflict, map[string]any{"errorMessages": []string{"Priority is still in use."}})
 			return
 		}
 		delete(store, parts[1])

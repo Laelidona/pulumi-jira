@@ -83,8 +83,11 @@ func (r *Priority) Annotate(a infer.Annotator) {
 // Annotate documents the inputs.
 func (a *PriorityArgs) Annotate(an infer.Annotator) {
 	an.Describe(&a.StatusColor, "Hex colour, for example #FF5630.")
-	an.Describe(&a.AvatarID, "Priority icon avatar id (replaces the sunset iconUrl).")
+	an.Describe(&a.AvatarID, "Priority icon avatar id. When unset, Jira's built-in medium priority icon is used (Jira requires an icon).")
 }
+
+// defaultPriorityIcon is Jira's built-in medium priority icon, sent when avatarId is unset.
+const defaultPriorityIcon = "/images/icons/priorities/medium.svg"
 
 func priorityBody(a PriorityArgs) map[string]any {
 	b := map[string]any{"name": a.Name, "statusColor": a.StatusColor}
@@ -93,6 +96,9 @@ func priorityBody(a PriorityArgs) map[string]any {
 	}
 	if a.AvatarID != nil {
 		b["avatarId"] = *a.AvatarID
+	} else {
+		// Jira requires an icon: either an avatar or an icon URL. Use the built-in one.
+		b["iconUrl"] = defaultPriorityIcon
 	}
 	return b
 }
@@ -151,11 +157,57 @@ func (*Priority) Update(ctx context.Context, req infer.UpdateRequest[PriorityArg
 
 // Delete deletes the priority and waits for Jira's task.
 func (*Priority) Delete(ctx context.Context, req infer.DeleteRequest[PriorityState]) (infer.DeleteResponse, error) {
+	// Jira adds every new priority to the default priority scheme and refuses to
+	// delete a priority that is still in a scheme (409 "Priority is still in use").
+	if err := removeFromPrioritySchemes(ctx, req.ID); err != nil {
+		return infer.DeleteResponse{}, err
+	}
 	err := client(ctx).DoTask(ctx, http.MethodDelete, "/priority/"+url.PathEscape(req.ID), nil, nil)
 	if isGone(err) {
 		err = nil
 	}
 	return infer.DeleteResponse{}, err
+}
+
+func removeFromPrioritySchemes(ctx context.Context, priorityID string) error {
+	type scheme struct {
+		ID                string `json:"id"`
+		DefaultPriorityID string `json:"defaultPriorityId"`
+		Priorities        struct {
+			Values []struct {
+				ID string `json:"id"`
+			} `json:"values"`
+		} `json:"priorities"`
+	}
+	c := client(ctx)
+	schemes, err := jira.All[scheme](ctx, c, "/priorityscheme", url.Values{"expand": {"priorities"}})
+	if err != nil {
+		return fmt.Errorf("list priority schemes: %w", err)
+	}
+	for _, sc := range schemes {
+		for _, p := range sc.Priorities.Values {
+			if p.ID != priorityID {
+				continue
+			}
+			if sc.DefaultPriorityID == priorityID {
+				return fmt.Errorf("priority %s is the default of priority scheme %s: change the default first", priorityID, sc.ID)
+			}
+			// Jira asks where issues with the removed priority go: the scheme's default.
+			body := map[string]any{
+				"priorities": map[string]any{"remove": map[string]any{"ids": []int64{mustInt(priorityID)}}},
+				"mappings":   map[string]any{"in": map[string]int64{priorityID: mustInt(sc.DefaultPriorityID)}},
+			}
+			if err := c.DoTask(ctx, http.MethodPut, "/priorityscheme/"+url.PathEscape(sc.ID), nil, body); err != nil {
+				return fmt.Errorf("remove priority %s from priority scheme %s: %w", priorityID, sc.ID, err)
+			}
+		}
+	}
+	return nil
+}
+
+func mustInt(s string) int64 {
+	n, _ := strconv.ParseInt(s, 10, 64)
+	return n
 }
 
 // ---------------------------------------------------------------------------

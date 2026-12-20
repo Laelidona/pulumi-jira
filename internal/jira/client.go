@@ -132,9 +132,8 @@ func (c *Client) send(ctx context.Context, r Request) (int, http.Header, []byte,
 		}
 		req.SetBasicAuth(c.Email, c.Token)
 		req.Header.Set("Accept", "application/json")
-		if in != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
+		// Always set: some JSM endpoints (DELETE /organization/{id}) answer 415 without it.
+		req.Header.Set("Content-Type", "application/json")
 		if c.UserAgent != "" {
 			req.Header.Set("User-Agent", c.UserAgent)
 		}
