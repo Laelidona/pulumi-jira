@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-20
+
 ### Fixed
 
 - `pulumi preview` no longer fails when an input comes from a resource not created yet (for example `ScreenScheme.defaultScreenId=screen.id`, `ProjectVersion.projectId`, `ServiceDeskOrganizationLink.organizationId`, `FormTemplate.design`, `AutomationRule.rule`) (TEST-1128).
@@ -44,5 +46,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generated Python SDK `pulumi_jira` under `sdk/python` and a CI check that it matches the schema (TEST-1091).
 
 
-[Unreleased]: https://github.com/Laelidona/pulumi-jira/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Laelidona/pulumi-jira/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Laelidona/pulumi-jira/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Laelidona/pulumi-jira/compare/v0.0.0...v0.1.0
