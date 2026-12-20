@@ -255,7 +255,7 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 		for _, id := range remove["ids"].([]any) {
 			f.pendingUnscheme[task] = append(f.pendingUnscheme[task], strconv.Itoa(int(id.(float64))))
 		}
-		writeJSON(w, http.StatusAccepted, map[string]any{"priorityScheme": map[string]any{"id": parts[1]},
+		writeJSON(w, http.StatusAccepted, map[string]any{"updated": map[string]any{"id": parts[1]},
 			"task": map[string]any{"id": task, "self": "https://x/rest/api/3/task/" + task, "status": "ENQUEUED"}})
 	case coll == "priority" && len(parts) == 2 && r.Method == http.MethodDelete:
 		if _, ok := store[parts[1]]; !ok {
