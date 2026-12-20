@@ -68,26 +68,47 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
 }
 
+// Request is one call to an Atlassian REST API.
+type Request struct {
+	// Base is an absolute URL prefix; empty means the site's /rest/api/3.
+	Base   string
+	Method string
+	Path   string
+	Query  url.Values
+	Body   any
+	// Header holds extra headers, for example X-ExperimentalApi.
+	Header http.Header
+}
+
+// ExperimentalOptIn is the header Atlassian requires on endpoints marked experimental.
+var ExperimentalOptIn = http.Header{"X-Experimentalapi": {"opt-in"}}
+
 // Do sends one request. in is JSON-encoded when non-nil; out is decoded when non-nil
 // and the response has a body. Paths are relative to /rest/api/3.
 func (c *Client) Do(ctx context.Context, method, path string, query url.Values, in, out any) error {
-	status, _, body, err := c.send(ctx, method, path, query, in)
+	return c.Call(ctx, Request{Method: method, Path: path, Query: query, Body: in}, out)
+}
+
+// Call sends a request to any Atlassian API base.
+func (c *Client) Call(ctx context.Context, r Request, out any) error {
+	status, _, body, err := c.send(ctx, r)
 	if err != nil {
 		return err
 	}
 	if status < 200 || status > 299 {
-		return &APIError{Method: method, Path: path, Status: status, Body: string(body)}
+		return &APIError{Method: r.Method, Path: r.Path, Status: status, Body: string(body)}
 	}
 	if out != nil && len(bytes.TrimSpace(body)) > 0 {
 		if err := json.Unmarshal(body, out); err != nil {
-			return fmt.Errorf("decode %s %s: %w", method, path, err)
+			return fmt.Errorf("decode %s %s: %w", r.Method, r.Path, err)
 		}
 	}
 	return nil
 }
 
 // send performs the request with retries and returns the final status, headers and body.
-func (c *Client) send(ctx context.Context, method, path string, query url.Values, in any) (int, http.Header, []byte, error) {
+func (c *Client) send(ctx context.Context, r Request) (int, http.Header, []byte, error) {
+	method, path, in := r.Method, r.Path, r.Body
 	var payload []byte
 	if in != nil {
 		var err error
@@ -95,9 +116,13 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 			return 0, nil, nil, fmt.Errorf("encode %s %s: %w", method, path, err)
 		}
 	}
-	target := c.BaseURL + "/rest/api/3" + path
-	if len(query) > 0 {
-		target += "?" + query.Encode()
+	base := r.Base
+	if base == "" {
+		base = c.BaseURL + "/rest/api/3"
+	}
+	target := strings.TrimRight(base, "/") + path
+	if len(r.Query) > 0 {
+		target += "?" + r.Query.Encode()
 	}
 
 	for attempt := 0; ; attempt++ {
@@ -112,6 +137,9 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 		}
 		if c.UserAgent != "" {
 			req.Header.Set("User-Agent", c.UserAgent)
+		}
+		for k, v := range r.Header {
+			req.Header[k] = v
 		}
 
 		resp, err := c.HTTP.Do(req)
@@ -146,7 +174,7 @@ type Task struct {
 // (or a task body) is polled through GET /task/{id} until the task ends. A plain 2xx
 // answer means Jira finished synchronously.
 func (c *Client) DoTask(ctx context.Context, method, path string, query url.Values, in any) error {
-	status, header, body, err := c.send(ctx, method, path, query, in)
+	status, header, body, err := c.send(ctx, Request{Method: method, Path: path, Query: query, Body: in})
 	if err != nil {
 		return err
 	}
@@ -241,4 +269,18 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// CloudID returns the site's cloud id from the public tenant_info endpoint.
+func (c *Client) CloudID(ctx context.Context) (string, error) {
+	var out struct {
+		CloudID string `json:"cloudId"`
+	}
+	if err := c.Call(ctx, Request{Base: c.BaseURL, Method: http.MethodGet, Path: "/_edge/tenant_info"}, &out); err != nil {
+		return "", err
+	}
+	if out.CloudID == "" {
+		return "", errors.New("jira: tenant_info returned no cloudId")
+	}
+	return out.CloudID, nil
 }

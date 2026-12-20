@@ -26,6 +26,14 @@ type fakeJira struct {
 	contexts    map[string]map[string]any
 	// taskPolls counts GET /task calls; async deletes finish on the second poll.
 	taskPolls map[string]int
+	// JSM, Forms and Automation state.
+	orgs         map[string]string
+	deskOrgs     map[string][]string
+	requestTypes map[string]map[string]any
+	forms        map[string]map[string]any
+	rules        map[string]map[string]any
+	experimental []string
+	tenantCalls  int
 }
 
 // numeric collections answer ids as JSON numbers, like Jira does.
@@ -34,7 +42,9 @@ var numericIDs = map[string]bool{"project": true, "role": true, "screens": true,
 func newFakeJira(t *testing.T) (*fakeJira, string) {
 	t.Helper()
 	f := &fakeJira{nextID: 10000, objects: map[string]map[string]map[string]any{}, tabs: map[string]map[string]string{},
-		schemeTypes: map[string][]string{}, contexts: map[string]map[string]any{}, taskPolls: map[string]int{}}
+		schemeTypes: map[string][]string{}, contexts: map[string]map[string]any{}, taskPolls: map[string]int{},
+		orgs: map[string]string{}, deskOrgs: map[string][]string{}, requestTypes: map[string]map[string]any{},
+		forms: map[string]map[string]any{}, rules: map[string]map[string]any{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv.URL
@@ -103,6 +113,24 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 
 	if u, p, ok := r.BasicAuth(); !ok || u != "bot@example.com" || p != "token" {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"errorMessages": []string{"auth"}})
+		return
+	}
+	if r.Header.Get("X-ExperimentalApi") == "opt-in" {
+		f.experimental = append(f.experimental, r.Method+" "+r.URL.Path)
+	}
+	switch {
+	case r.URL.Path == "/_edge/tenant_info":
+		f.tenantCalls++
+		writeJSON(w, http.StatusOK, map[string]any{"cloudId": "cloud-1"})
+		return
+	case strings.HasPrefix(r.URL.Path, "/rest/servicedeskapi/"):
+		f.serveJSM(w, r, strings.Split(strings.TrimPrefix(r.URL.Path, "/rest/servicedeskapi/"), "/"))
+		return
+	case strings.HasPrefix(r.URL.Path, "/jira/forms/cloud/cloud-1/"):
+		f.serveForms(w, r, strings.Split(strings.TrimPrefix(r.URL.Path, "/jira/forms/cloud/cloud-1/"), "/"))
+		return
+	case strings.HasPrefix(r.URL.Path, "/gateway/api/automation/public/jira/cloud-1/rest/v1/"):
+		f.serveAutomation(w, r, strings.Split(strings.TrimPrefix(r.URL.Path, "/gateway/api/automation/public/jira/cloud-1/rest/v1/"), "/"))
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/rest/api/3/")
@@ -388,5 +416,155 @@ func (f *fakeJira) serveContexts(w http.ResponseWriter, r *http.Request, parts [
 			c["issueTypeIds"] = keep
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func decode(r *http.Request) map[string]any {
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	return body
+}
+
+// serveJSM handles /rest/servicedeskapi. Called with f.mu held.
+func (f *fakeJira) serveJSM(w http.ResponseWriter, r *http.Request, parts []string) {
+	body := decode(r)
+	notFound := func() { writeJSON(w, http.StatusNotFound, map[string]any{"errorMessage": "not found"}) }
+	switch {
+	case parts[0] == "organization" && len(parts) == 1 && r.Method == http.MethodPost:
+		id := f.newID()
+		f.orgs[id] = body["name"].(string)
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "name": f.orgs[id]})
+	case parts[0] == "organization" && len(parts) == 2:
+		name, ok := f.orgs[parts[1]]
+		if !ok {
+			notFound()
+			return
+		}
+		if r.Method == http.MethodDelete {
+			delete(f.orgs, parts[1])
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"id": parts[1], "name": name})
+	case parts[0] == "servicedesk" && len(parts) == 3 && parts[2] == "organization":
+		desk := parts[1]
+		switch r.Method {
+		case http.MethodPost:
+			id := strconv.Itoa(int(body["organizationId"].(float64)))
+			if !slices.Contains(f.deskOrgs[desk], id) {
+				f.deskOrgs[desk] = append(f.deskOrgs[desk], id)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodDelete:
+			id := strconv.Itoa(int(body["organizationId"].(float64)))
+			f.deskOrgs[desk] = slices.DeleteFunc(f.deskOrgs[desk], func(x string) bool { return x == id })
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			// Two pages, to exercise pagination.
+			ids := f.deskOrgs[desk]
+			start, _ := strconv.Atoi(r.URL.Query().Get("start"))
+			end := min(start+1, len(ids))
+			values := []any{}
+			for _, id := range ids[min(start, len(ids)):end] {
+				values = append(values, map[string]any{"id": id, "name": f.orgs[id]})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"values": values, "isLastPage": end >= len(ids)})
+		}
+	case parts[0] == "servicedesk" && len(parts) == 3 && parts[2] == "requesttype" && r.Method == http.MethodPost:
+		id := f.newID()
+		body["groupIds"] = []any{}
+		f.requestTypes[parts[1]+"/"+id] = body
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": body["name"], "groupIds": []string{}})
+	case parts[0] == "servicedesk" && len(parts) == 4 && parts[2] == "requesttype":
+		key := parts[1] + "/" + parts[3]
+		rt, ok := f.requestTypes[key]
+		if !ok {
+			notFound()
+			return
+		}
+		if r.Method == http.MethodDelete {
+			delete(f.requestTypes, key)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		out := map[string]any{"id": parts[3], "serviceDeskId": parts[1]}
+		for k, v := range rt {
+			out[k] = v
+		}
+		writeJSON(w, http.StatusOK, out)
+	default:
+		http.Error(w, "unexpected JSM "+r.Method+" "+r.URL.Path, http.StatusTeapot)
+	}
+}
+
+// serveForms handles the Forms API. Called with f.mu held.
+func (f *fakeJira) serveForms(w http.ResponseWriter, r *http.Request, parts []string) {
+	body := decode(r)
+	if len(parts) < 3 || parts[0] != "project" || parts[2] != "form" {
+		http.Error(w, "unexpected forms "+r.URL.Path, http.StatusTeapot)
+		return
+	}
+	if len(parts) == 3 && r.Method == http.MethodPost {
+		id := "form-" + f.newID()
+		f.forms[parts[1]+"/"+id] = body
+		writeJSON(w, http.StatusOK, map[string]any{"id": id, "name": "x", "lock": false, "submitted": false, "updated": "now"})
+		return
+	}
+	key := parts[1] + "/" + parts[3]
+	form, ok := f.forms[key]
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{})
+		return
+	}
+	switch r.Method {
+	case http.MethodPut:
+		f.forms[key] = body
+		writeJSON(w, http.StatusOK, map[string]any{"id": parts[3]})
+	case http.MethodDelete:
+		delete(f.forms, key)
+		w.WriteHeader(http.StatusOK)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"id": parts[3], "updated": "now", "design": form["design"], "publish": form["publish"]})
+	}
+}
+
+// serveAutomation handles the Automation API. Called with f.mu held.
+func (f *fakeJira) serveAutomation(w http.ResponseWriter, r *http.Request, parts []string) {
+	body := decode(r)
+	if parts[0] != "rule" {
+		http.Error(w, "unexpected automation "+r.URL.Path, http.StatusTeapot)
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodPost {
+		id := "0190-" + f.newID()
+		rule := body["rule"].(map[string]any)
+		rule["state"] = "DISABLED" // new rules start disabled until the state call
+		f.rules[id] = rule
+		writeJSON(w, http.StatusCreated, map[string]any{"ruleUuid": id})
+		return
+	}
+	rule, ok := f.rules[parts[1]]
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{})
+		return
+	}
+	switch {
+	case len(parts) == 3 && parts[2] == "state":
+		rule["state"] = body["value"]
+		w.WriteHeader(http.StatusOK)
+	case r.Method == http.MethodPut:
+		next := body["rule"].(map[string]any)
+		next["state"] = rule["state"]
+		f.rules[parts[1]] = next
+		writeJSON(w, http.StatusOK, map[string]any{"ruleUuid": parts[1]})
+	case r.Method == http.MethodDelete:
+		if rule["state"] != "DISABLED" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"errors": []string{"rule must be disabled"}})
+			return
+		}
+		delete(f.rules, parts[1])
+		w.WriteHeader(http.StatusOK)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"rule": rule})
 	}
 }

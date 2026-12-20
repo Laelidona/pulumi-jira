@@ -14,9 +14,19 @@ else:
     from typing_extensions import NotRequired, TypedDict, TypeAlias
 from .. import _utilities
 
+apiGatewayUrl: Optional[str]
+"""
+Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+"""
+
 apiToken: Optional[str]
 """
 Atlassian API token. Falls back to JIRA_API_TOKEN.
+"""
+
+cloudId: Optional[str]
+"""
+Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
 """
 
 email: Optional[str]

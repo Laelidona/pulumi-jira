@@ -23,9 +23,10 @@ func newServer(t *testing.T) (integration.Server, *fakeJira) {
 	server, err := integration.NewServer(context.Background(), Name, semver.MustParse("0.0.1"), integration.WithProvider(prov))
 	require.NoError(t, err)
 	require.NoError(t, server.Configure(p.ConfigureRequest{Args: property.NewMap(map[string]property.Value{
-		"siteUrl":  property.New(url),
-		"email":    property.New("bot@example.com"),
-		"apiToken": property.New("token"),
+		"siteUrl":       property.New(url),
+		"email":         property.New("bot@example.com"),
+		"apiToken":      property.New("token"),
+		"apiGatewayUrl": property.New(url),
 	})}))
 	return server, fake
 }
@@ -379,4 +380,122 @@ func TestCustomFieldContextProjectChangeReplaces(t *testing.T) {
 	diff, err = server.Diff(p.DiffRequest{ID: ctx.ID, Urn: urn, State: ctx.Properties, Inputs: check.Inputs})
 	require.NoError(t, err)
 	assert.False(t, diff.HasChanges, "%v", diff.DetailedDiff)
+}
+
+func TestServiceDeskOrganizationAndLink(t *testing.T) {
+	server, fake := newServer(t)
+	org := create(t, server, "ServiceDeskOrganization", map[string]any{"name": "Acme"})
+	other := create(t, server, "ServiceDeskOrganization", map[string]any{"name": "Globex"})
+	assert.Equal(t, "Acme", fake.orgs[org.ID])
+
+	link := create(t, server, "ServiceDeskOrganizationLink", map[string]any{"serviceDeskId": "1", "organizationId": other.ID})
+	create(t, server, "ServiceDeskOrganizationLink", map[string]any{"serviceDeskId": "1", "organizationId": org.ID})
+	assert.Equal(t, "1/"+other.ID, link.ID)
+	assert.Len(t, fake.deskOrgs["1"], 2)
+
+	// The fake serves one organization per page, so this also covers pagination.
+	got := read(t, server, "ServiceDeskOrganizationLink", "1/"+org.ID, property.Map{})
+	assert.Equal(t, "1/"+org.ID, got.ID)
+
+	urn := presource.NewURN("test", "provider", "", token("ServiceDeskOrganizationLink"), "l")
+	require.NoError(t, server.Delete(p.DeleteRequest{ID: link.ID, Urn: urn, Properties: link.Properties}))
+	assert.Equal(t, []string{org.ID}, fake.deskOrgs["1"])
+	gone := read(t, server, "ServiceDeskOrganizationLink", link.ID, link.Properties)
+	assert.Empty(t, gone.ID)
+
+	urn = presource.NewURN("test", "provider", "", token("ServiceDeskOrganization"), "o")
+	require.NoError(t, server.Delete(p.DeleteRequest{ID: other.ID, Urn: urn, Properties: other.Properties}))
+	assert.NotContains(t, fake.orgs, other.ID)
+}
+
+func TestRequestTypeUsesExperimentalOptInAndReplacesOnChange(t *testing.T) {
+	server, fake := newServer(t)
+	inputs := map[string]any{"serviceDeskId": "1", "issueTypeId": "10010", "name": "Billing question", "helpText": "Invoices and payments"}
+	rt := create(t, server, "RequestType", inputs)
+	require.True(t, strings.HasPrefix(rt.ID, "1/"))
+	assert.Contains(t, fake.experimental, "POST /rest/servicedeskapi/servicedesk/1/requesttype")
+	assert.Equal(t, 0, rt.Properties.Get("groupIds").AsArray().Len(), "new request types are in no portal group")
+
+	got := read(t, server, "RequestType", rt.ID, rt.Properties)
+	assert.Equal(t, "Billing question", got.Inputs.Get("name").AsString())
+	assert.Equal(t, "Invoices and payments", got.Inputs.Get("helpText").AsString())
+
+	urn := presource.NewURN("test", "provider", "", token("RequestType"), "RequestType")
+	changed := props(map[string]any{"serviceDeskId": "1", "issueTypeId": "10010", "name": "Billing"})
+	check, err := server.Check(p.CheckRequest{Urn: urn, State: rt.Properties, Inputs: changed})
+	require.NoError(t, err)
+	diff, err := server.Diff(p.DiffRequest{ID: rt.ID, Urn: urn, State: rt.Properties, Inputs: check.Inputs})
+	require.NoError(t, err)
+	require.True(t, diff.HasChanges)
+	for path, d := range diff.DetailedDiff {
+		assert.Containsf(t, []p.DiffKind{p.UpdateReplace, p.AddReplace, p.DeleteReplace}, d.Kind, "%s must replace (no update API)", path)
+	}
+
+	require.NoError(t, server.Delete(p.DeleteRequest{ID: rt.ID, Urn: urn, Properties: rt.Properties}))
+	assert.Empty(t, fake.requestTypes)
+	assert.Contains(t, fake.experimental, "DELETE /rest/servicedeskapi/servicedesk/1/requesttype/"+strings.TrimPrefix(rt.ID, "1/"))
+}
+
+func TestFormTemplateLifecycle(t *testing.T) {
+	server, fake := newServer(t)
+	design := `{"conditions":{},"layout":[],"questions":{"1":{"type":"ts","label":"Realm"}},"sections":{},"settings":{"name":"Support intake"}}`
+	form := create(t, server, "FormTemplate", map[string]any{"project": "SUP", "design": design})
+	require.True(t, strings.HasPrefix(form.ID, "SUP/form-"))
+	assert.Equal(t, 1, fake.tenantCalls, "cloud id resolved from tenant_info")
+	stored := fake.forms[form.ID]["design"].(map[string]any)
+	assert.Equal(t, "Support intake", stored["settings"].(map[string]any)["name"])
+
+	next := strings.Replace(design, "Support intake", "Support intake v2", 1)
+	update(t, server, "FormTemplate", form, map[string]any{"project": "SUP", "design": next})
+	assert.Equal(t, "Support intake v2", fake.forms[form.ID]["design"].(map[string]any)["settings"].(map[string]any)["name"])
+	assert.Equal(t, 1, fake.tenantCalls, "cloud id is cached")
+
+	// Import: no prior state, the remote design is taken.
+	imported := read(t, server, "FormTemplate", form.ID, property.Map{})
+	assert.Contains(t, imported.Inputs.Get("design").AsString(), "Support intake v2")
+
+	urn := presource.NewURN("test", "provider", "", token("FormTemplate"), "f")
+	require.NoError(t, server.Delete(p.DeleteRequest{ID: form.ID, Urn: urn, Properties: form.Properties}))
+	assert.Empty(t, fake.forms)
+
+	_, err := server.Check(p.CheckRequest{Urn: urn, Inputs: props(map[string]any{"project": "SUP", "design": "{nope"})})
+	require.NoError(t, err)
+	_, err = server.Create(p.CreateRequest{Urn: urn, Properties: props(map[string]any{"project": "SUP", "design": "{nope"})})
+	assert.ErrorContains(t, err, "design is not valid JSON")
+}
+
+func TestAutomationRuleLifecycle(t *testing.T) {
+	server, fake := newServer(t)
+	rule := `{"name":"Notify support on new request","trigger":{"type":"jira.issue.event.trigger:created"},"components":[]}`
+	created := create(t, server, "AutomationRule", map[string]any{"rule": rule})
+	assert.Equal(t, "ENABLED", fake.rules[created.ID]["state"], "enabled by default")
+
+	// Disabled in the UI: refresh reports it.
+	fake.rules[created.ID]["state"] = "DISABLED"
+	got := read(t, server, "AutomationRule", created.ID, created.Properties)
+	assert.False(t, got.Inputs.Get("enabled").AsBool())
+	fake.rules[created.ID]["state"] = "ENABLED"
+
+	update(t, server, "AutomationRule", created, map[string]any{"rule": strings.Replace(rule, "Notify", "Ping", 1), "enabled": false})
+	assert.Equal(t, "Ping support on new request", fake.rules[created.ID]["name"])
+	assert.Equal(t, "DISABLED", fake.rules[created.ID]["state"])
+
+	fake.rules[created.ID]["state"] = "ENABLED"
+	urn := presource.NewURN("test", "provider", "", token("AutomationRule"), "r")
+	require.NoError(t, server.Delete(p.DeleteRequest{ID: created.ID, Urn: urn, Properties: created.Properties}))
+	assert.Empty(t, fake.rules, "an enabled rule is disabled, then deleted")
+}
+
+func TestCloudIDFromConfigSkipsTenantInfo(t *testing.T) {
+	fake, url := newFakeJira(t)
+	prov, err := New()
+	require.NoError(t, err)
+	server, err := integration.NewServer(context.Background(), Name, semver.MustParse("0.0.1"), integration.WithProvider(prov))
+	require.NoError(t, err)
+	require.NoError(t, server.Configure(p.ConfigureRequest{Args: property.NewMap(map[string]property.Value{
+		"siteUrl": property.New(url), "email": property.New("bot@example.com"), "apiToken": property.New("token"),
+		"cloudId": property.New("cloud-1"), "apiGatewayUrl": property.New(url),
+	})}))
+	create(t, server, "AutomationRule", map[string]any{"rule": `{"name":"x"}`})
+	assert.Equal(t, 0, fake.tenantCalls)
 }

@@ -21,11 +21,25 @@ __config__ = pulumi.Config('jira')
 
 class _ExportableConfig(types.ModuleType):
     @_builtins.property
+    def api_gateway_url(self) -> Optional[str]:
+        """
+        Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+        """
+        return __config__.get('apiGatewayUrl')
+
+    @_builtins.property
     def api_token(self) -> Optional[str]:
         """
         Atlassian API token. Falls back to JIRA_API_TOKEN.
         """
         return __config__.get('apiToken')
+
+    @_builtins.property
+    def cloud_id(self) -> Optional[str]:
+        """
+        Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
+        """
+        return __config__.get('cloudId')
 
     @_builtins.property
     def email(self) -> Optional[str]:

@@ -6,10 +6,12 @@ import builtins as _builtins
 from . import _utilities
 import typing
 # Export this package's modules as members:
+from .automation_rule import *
 from .component import *
 from .custom_field import *
 from .custom_field_context import *
 from .filter import *
+from .form_template import *
 from .group import *
 from .issue_type import *
 from .issue_type_scheme import *
@@ -20,9 +22,12 @@ from .project_category import *
 from .project_role import *
 from .project_version import *
 from .provider import *
+from .request_type import *
 from .screen import *
 from .screen_scheme import *
 from .screen_tab import *
+from .service_desk_organization import *
+from .service_desk_organization_link import *
 from ._inputs import *
 from . import outputs
 
@@ -41,10 +46,12 @@ _utilities.register(
   "mod": "index",
   "fqn": "pulumi_jira",
   "classes": {
+   "jira:index:AutomationRule": "AutomationRule",
    "jira:index:Component": "Component",
    "jira:index:CustomField": "CustomField",
    "jira:index:CustomFieldContext": "CustomFieldContext",
    "jira:index:Filter": "Filter",
+   "jira:index:FormTemplate": "FormTemplate",
    "jira:index:Group": "Group",
    "jira:index:IssueType": "IssueType",
    "jira:index:IssueTypeScheme": "IssueTypeScheme",
@@ -54,9 +61,12 @@ _utilities.register(
    "jira:index:ProjectCategory": "ProjectCategory",
    "jira:index:ProjectRole": "ProjectRole",
    "jira:index:ProjectVersion": "ProjectVersion",
+   "jira:index:RequestType": "RequestType",
    "jira:index:Screen": "Screen",
    "jira:index:ScreenScheme": "ScreenScheme",
-   "jira:index:ScreenTab": "ScreenTab"
+   "jira:index:ScreenTab": "ScreenTab",
+   "jira:index:ServiceDeskOrganization": "ServiceDeskOrganization",
+   "jira:index:ServiceDeskOrganizationLink": "ServiceDeskOrganizationLink"
   }
  }
 ]

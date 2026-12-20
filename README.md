@@ -8,7 +8,7 @@ Written in Go with [pulumi-go-provider](https://github.com/pulumi/pulumi-go-prov
 
 ## Resources
 
-Every resource below uses only documented, non-deprecated, non-experimental Jira Cloud REST API v3 endpoints with full create, read, update and delete. Lists read back from Jira keep your declared order when only Jira's ordering differs.
+Every resource in this table uses only documented, non-deprecated, non-experimental Jira Cloud REST API v3 endpoints with full create, read, update and delete. Lists read back from Jira keep your declared order when only Jira's ordering differs.
 
 | Resource | API | Notes |
 |---|---|---|
@@ -29,7 +29,19 @@ Every resource below uses only documented, non-deprecated, non-experimental Jira
 | `PermissionScheme` | `/permissionscheme` | `permissions` is authoritative: every update replaces all grants. Holders are sent as `value` (ids), as Jira recommends. |
 | `CustomFieldContext` | `/field/{fieldId}/context` | Id is `<fieldId>/<contextId>`. `issueTypeIds` updates in place; a `projectIds` change deletes and recreates the context (options and default value are lost). |
 
-Not covered: Jira Service Management request types, queues, SLAs and portal settings, which Atlassian's public API cannot write. For on-call (teams, schedules, escalations) use Atlassian's official `atlassian-operations` Terraform provider.
+### Customer support (Jira Service Management, Forms, Automation)
+
+Only what Atlassian's public APIs can write. Create the service desk itself with `Project` and `projectTypeKey="service_desk"`.
+
+| Resource | API | Notes |
+|---|---|---|
+| `ServiceDeskOrganization` | `/rest/servicedeskapi/organization` | No rename in the API: a name change replaces it. Members are not managed. |
+| `ServiceDeskOrganizationLink` | `/rest/servicedeskapi/servicedesk/{id}/organization` | Gives an organization access to a service desk. Id is `<serviceDeskId>/<organizationId>`. |
+| `RequestType` | `/rest/servicedeskapi/servicedesk/{id}/requesttype` | **Create and delete are experimental** in Atlassian's API (sent with `X-ExperimentalApi: opt-in`); delete works on company-managed projects only. No update call, so **any change recreates it** with a new id. A new request type is in no portal group, so customers only see it once an admin adds it to a group in the UI (`groupIds` output). |
+| `FormTemplate` | Forms API `/project/{project}/form` | Design and publishing settings as JSON strings. Refresh detects deletion, not edits in the form builder. Id is `<project>/<formId>`. |
+| `AutomationRule` | Automation API `/rest/v1/rule` | Rule as a JSON string (export one to start), `enabled` defaults to true. Refresh detects deletion and the enabled state, not builder edits. Delete disables the rule first. |
+
+Still manual (no public write API): queues, SLAs and calendars, portal name/logo/announcement, request type groups and fields, email channel, approvals, canned responses. For on-call (teams, schedules, escalations) use Atlassian's official `atlassian-operations` Terraform provider.
 
 ## Configuration
 
@@ -38,6 +50,8 @@ Not covered: Jira Service Management request types, queues, SLAs and portal sett
 | `jira:siteUrl` | `JIRA_SITE_URL` | e.g. `https://example.atlassian.net` |
 | `jira:email` | `JIRA_EMAIL` | Atlassian account that owns the token |
 | `jira:apiToken` | `JIRA_API_TOKEN` | Secret |
+| `jira:cloudId` | `JIRA_CLOUD_ID` | Only for `FormTemplate` and `AutomationRule`; read from the site's `/_edge/tenant_info` when unset |
+| `jira:apiGatewayUrl` | `JIRA_API_GATEWAY_URL` | Forms API gateway, default `https://api.atlassian.com` |
 
 The client retries HTTP 429 and 503, honouring `Retry-After`, follows paginated lists, and waits for Jira's asynchronous tasks.
 
@@ -57,6 +71,20 @@ project = jira.Project(
 )
 jira.Component("billing", project=project.key, name="Billing")
 ```
+
+Customer support desk:
+
+```python
+desk = jira.Project("support-desk", key="HELP", name="Help", project_type_key="service_desk",
+                    project_template_key="com.atlassian.servicedesk:simplified-external-service-desk",
+                    lead_account_id="<account id>")
+acme = jira.ServiceDeskOrganization("acme", name="Acme")
+jira.ServiceDeskOrganizationLink("acme-help", service_desk_id="<service desk id>", organization_id=acme.id)
+jira.RequestType("billing", service_desk_id="<service desk id>", issue_type_id="<issue type id>",
+                 name="Billing question", help_text="Invoices, payments and refunds")
+```
+
+The service desk id is not the project id: read it from `GET /rest/servicedeskapi/servicedesk`.
 
 ## Development
 

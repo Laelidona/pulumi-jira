@@ -19,22 +19,42 @@ __all__ = ['ProviderArgs', 'Provider']
 @pulumi.input_type
 class ProviderArgs:
     def __init__(__self__, *,
+                 api_gateway_url: pulumi.Input[Optional[_builtins.str]] = None,
                  api_token: pulumi.Input[Optional[_builtins.str]] = None,
+                 cloud_id: pulumi.Input[Optional[_builtins.str]] = None,
                  email: pulumi.Input[Optional[_builtins.str]] = None,
                  site_url: pulumi.Input[Optional[_builtins.str]] = None):
         """
         The set of arguments for constructing a Provider resource.
 
+        :param pulumi.Input[_builtins.str] api_gateway_url: Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
         :param pulumi.Input[_builtins.str] api_token: Atlassian API token. Falls back to JIRA_API_TOKEN.
+        :param pulumi.Input[_builtins.str] cloud_id: Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
         :param pulumi.Input[_builtins.str] email: Atlassian account email that owns the API token. Falls back to JIRA_EMAIL.
         :param pulumi.Input[_builtins.str] site_url: Jira Cloud site URL, for example https://example.atlassian.net. Falls back to JIRA_SITE_URL.
         """
+        if api_gateway_url is not None:
+            pulumi.set(__self__, "api_gateway_url", api_gateway_url)
         if api_token is not None:
             pulumi.set(__self__, "api_token", api_token)
+        if cloud_id is not None:
+            pulumi.set(__self__, "cloud_id", cloud_id)
         if email is not None:
             pulumi.set(__self__, "email", email)
         if site_url is not None:
             pulumi.set(__self__, "site_url", site_url)
+
+    @_builtins.property
+    @pulumi.getter(name="apiGatewayUrl")
+    def api_gateway_url(self) -> pulumi.Input[Optional[_builtins.str]]:
+        """
+        Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+        """
+        return pulumi.get(self, "api_gateway_url")
+
+    @api_gateway_url.setter
+    def api_gateway_url(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "api_gateway_url", value)
 
     @_builtins.property
     @pulumi.getter(name="apiToken")
@@ -47,6 +67,18 @@ class ProviderArgs:
     @api_token.setter
     def api_token(self, value: pulumi.Input[Optional[_builtins.str]]):
         pulumi.set(self, "api_token", value)
+
+    @_builtins.property
+    @pulumi.getter(name="cloudId")
+    def cloud_id(self) -> pulumi.Input[Optional[_builtins.str]]:
+        """
+        Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
+        """
+        return pulumi.get(self, "cloud_id")
+
+    @cloud_id.setter
+    def cloud_id(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "cloud_id", value)
 
     @_builtins.property
     @pulumi.getter
@@ -79,7 +111,9 @@ class Provider(pulumi.ProviderResource):
     def __init__(__self__,
                  resource_name: str,
                  opts: Optional[pulumi.ResourceOptions] = None,
+                 api_gateway_url: pulumi.Input[Optional[_builtins.str]] = None,
                  api_token: pulumi.Input[Optional[_builtins.str]] = None,
+                 cloud_id: pulumi.Input[Optional[_builtins.str]] = None,
                  email: pulumi.Input[Optional[_builtins.str]] = None,
                  site_url: pulumi.Input[Optional[_builtins.str]] = None,
                  __props__=None):
@@ -88,7 +122,9 @@ class Provider(pulumi.ProviderResource):
 
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
+        :param pulumi.Input[_builtins.str] api_gateway_url: Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
         :param pulumi.Input[_builtins.str] api_token: Atlassian API token. Falls back to JIRA_API_TOKEN.
+        :param pulumi.Input[_builtins.str] cloud_id: Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
         :param pulumi.Input[_builtins.str] email: Atlassian account email that owns the API token. Falls back to JIRA_EMAIL.
         :param pulumi.Input[_builtins.str] site_url: Jira Cloud site URL, for example https://example.atlassian.net. Falls back to JIRA_SITE_URL.
         """
@@ -116,7 +152,9 @@ class Provider(pulumi.ProviderResource):
     def _internal_init(__self__,
                  resource_name: str,
                  opts: Optional[pulumi.ResourceOptions] = None,
+                 api_gateway_url: pulumi.Input[Optional[_builtins.str]] = None,
                  api_token: pulumi.Input[Optional[_builtins.str]] = None,
+                 cloud_id: pulumi.Input[Optional[_builtins.str]] = None,
                  email: pulumi.Input[Optional[_builtins.str]] = None,
                  site_url: pulumi.Input[Optional[_builtins.str]] = None,
                  __props__=None):
@@ -128,7 +166,9 @@ class Provider(pulumi.ProviderResource):
                 raise TypeError('__props__ is only valid when passed in combination with a valid opts.id to get an existing resource')
             __props__ = ProviderArgs.__new__(ProviderArgs)
 
+            __props__.__dict__["api_gateway_url"] = api_gateway_url
             __props__.__dict__["api_token"] = None if api_token is None else pulumi.Output.secret(api_token)
+            __props__.__dict__["cloud_id"] = cloud_id
             __props__.__dict__["email"] = email
             __props__.__dict__["site_url"] = site_url
         secret_opts = pulumi.ResourceOptions(additional_secret_outputs=["apiToken"])
@@ -140,12 +180,28 @@ class Provider(pulumi.ProviderResource):
             opts)
 
     @_builtins.property
+    @pulumi.getter(name="apiGatewayUrl")
+    def api_gateway_url(self) -> pulumi.Output[Optional[_builtins.str]]:
+        """
+        Atlassian API gateway for the Forms API. Defaults to https://api.atlassian.com.
+        """
+        return pulumi.get(self, "api_gateway_url")
+
+    @_builtins.property
     @pulumi.getter(name="apiToken")
     def api_token(self) -> pulumi.Output[Optional[_builtins.str]]:
         """
         Atlassian API token. Falls back to JIRA_API_TOKEN.
         """
         return pulumi.get(self, "api_token")
+
+    @_builtins.property
+    @pulumi.getter(name="cloudId")
+    def cloud_id(self) -> pulumi.Output[Optional[_builtins.str]]:
+        """
+        Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
+        """
+        return pulumi.get(self, "cloud_id")
 
     @_builtins.property
     @pulumi.getter
