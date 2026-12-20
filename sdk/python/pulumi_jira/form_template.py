@@ -26,7 +26,7 @@ class FormTemplateArgs:
         The set of arguments for constructing a FormTemplate resource.
 
         :param pulumi.Input[_builtins.str] design: Form design as a JSON string (FormDesignRequest: conditions, layout, questions, sections, settings). Export one from an existing form to start.
-        :param pulumi.Input[_builtins.str] project: Project key or id.
+        :param pulumi.Input[_builtins.str] project: Project key or id. Prefer the id (project.id). Moving the template to another project replaces it; a key rename or switching between the key and the id of the same project does not.
         :param pulumi.Input[_builtins.str] publish: Optional publishing settings as a JSON string (FormPublishing), for example to attach the form to request types on the portal.
         """
         pulumi.set(__self__, "design", design)
@@ -50,7 +50,7 @@ class FormTemplateArgs:
     @pulumi.getter
     def project(self) -> pulumi.Input[_builtins.str]:
         """
-        Project key or id.
+        Project key or id. Prefer the id (project.id). Moving the template to another project replaces it; a key rename or switching between the key and the id of the same project does not.
         """
         return pulumi.get(self, "project")
 
@@ -87,7 +87,7 @@ class FormTemplate(pulumi.CustomResource):
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[_builtins.str] design: Form design as a JSON string (FormDesignRequest: conditions, layout, questions, sections, settings). Export one from an existing form to start.
-        :param pulumi.Input[_builtins.str] project: Project key or id.
+        :param pulumi.Input[_builtins.str] project: Project key or id. Prefer the id (project.id). Moving the template to another project replaces it; a key rename or switching between the key and the id of the same project does not.
         :param pulumi.Input[_builtins.str] publish: Optional publishing settings as a JSON string (FormPublishing), for example to attach the form to request types on the portal.
         """
         ...
@@ -134,8 +134,6 @@ class FormTemplate(pulumi.CustomResource):
             __props__.__dict__["project"] = project
             __props__.__dict__["publish"] = publish
             __props__.__dict__["form_id"] = None
-        replace_on_changes = pulumi.ResourceOptions(replace_on_changes=["project"])
-        opts = pulumi.ResourceOptions.merge(opts, replace_on_changes)
         super(FormTemplate, __self__).__init__(
             'jira:index:FormTemplate',
             resource_name,
@@ -187,7 +185,7 @@ class FormTemplate(pulumi.CustomResource):
     @pulumi.getter
     def project(self) -> pulumi.Output[_builtins.str]:
         """
-        Project key or id.
+        Project key or id. Prefer the id (project.id). Moving the template to another project replaces it; a key rename or switching between the key and the id of the same project does not.
         """
         return pulumi.get(self, "project")
 

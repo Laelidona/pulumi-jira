@@ -32,11 +32,11 @@ class ProjectArgs:
         """
         The set of arguments for constructing a Project resource.
 
-        :param pulumi.Input[_builtins.str] project_type_key: software, service_desk, business or customer_service. Changing it replaces the project.
+        :param pulumi.Input[_builtins.str] project_type_key: software, service_desk, business or customer_service. Changing it replaces the project, which needs enableUndo: false (Jira keeps a trashed project's key and name).
         :param pulumi.Input[_builtins.str] assignee_type: PROJECT_LEAD or UNASSIGNED.
         :param pulumi.Input[_builtins.str] category_id: Id of a ProjectCategory.
-        :param pulumi.Input[_builtins.bool] enable_undo: On delete, move the project to the trash (default true) instead of deleting it permanently.
-        :param pulumi.Input[_builtins.str] project_template_key: Built-in template key, only used at creation. Changing it replaces the project.
+        :param pulumi.Input[_builtins.bool] enable_undo: On delete, move the project to the trash (default true) instead of deleting it permanently. Jira keeps a trashed project's key and name for 60 days, so a project cannot be replaced while this is true.
+        :param pulumi.Input[_builtins.str] project_template_key: Built-in template key, only used at creation. Changing it replaces the project, like projectTypeKey.
         """
         pulumi.set(__self__, "key", key)
         pulumi.set(__self__, "lead_account_id", lead_account_id)
@@ -86,7 +86,7 @@ class ProjectArgs:
     @pulumi.getter(name="projectTypeKey")
     def project_type_key(self) -> pulumi.Input[_builtins.str]:
         """
-        software, service_desk, business or customer_service. Changing it replaces the project.
+        software, service_desk, business or customer_service. Changing it replaces the project, which needs enableUndo: false (Jira keeps a trashed project's key and name).
         """
         return pulumi.get(self, "project_type_key")
 
@@ -131,7 +131,7 @@ class ProjectArgs:
     @pulumi.getter(name="enableUndo")
     def enable_undo(self) -> pulumi.Input[Optional[_builtins.bool]]:
         """
-        On delete, move the project to the trash (default true) instead of deleting it permanently.
+        On delete, move the project to the trash (default true) instead of deleting it permanently. Jira keeps a trashed project's key and name for 60 days, so a project cannot be replaced while this is true.
         """
         return pulumi.get(self, "enable_undo")
 
@@ -143,7 +143,7 @@ class ProjectArgs:
     @pulumi.getter(name="projectTemplateKey")
     def project_template_key(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        Built-in template key, only used at creation. Changing it replaces the project.
+        Built-in template key, only used at creation. Changing it replaces the project, like projectTypeKey.
         """
         return pulumi.get(self, "project_template_key")
 
@@ -185,9 +185,9 @@ class Project(pulumi.CustomResource):
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[_builtins.str] assignee_type: PROJECT_LEAD or UNASSIGNED.
         :param pulumi.Input[_builtins.str] category_id: Id of a ProjectCategory.
-        :param pulumi.Input[_builtins.bool] enable_undo: On delete, move the project to the trash (default true) instead of deleting it permanently.
-        :param pulumi.Input[_builtins.str] project_template_key: Built-in template key, only used at creation. Changing it replaces the project.
-        :param pulumi.Input[_builtins.str] project_type_key: software, service_desk, business or customer_service. Changing it replaces the project.
+        :param pulumi.Input[_builtins.bool] enable_undo: On delete, move the project to the trash (default true) instead of deleting it permanently. Jira keeps a trashed project's key and name for 60 days, so a project cannot be replaced while this is true.
+        :param pulumi.Input[_builtins.str] project_template_key: Built-in template key, only used at creation. Changing it replaces the project, like projectTypeKey.
+        :param pulumi.Input[_builtins.str] project_type_key: software, service_desk, business or customer_service. Changing it replaces the project, which needs enableUndo: false (Jira keeps a trashed project's key and name).
         """
         ...
     @overload
@@ -317,7 +317,7 @@ class Project(pulumi.CustomResource):
     @pulumi.getter(name="enableUndo")
     def enable_undo(self) -> pulumi.Output[Optional[_builtins.bool]]:
         """
-        On delete, move the project to the trash (default true) instead of deleting it permanently.
+        On delete, move the project to the trash (default true) instead of deleting it permanently. Jira keeps a trashed project's key and name for 60 days, so a project cannot be replaced while this is true.
         """
         return pulumi.get(self, "enable_undo")
 
@@ -340,7 +340,7 @@ class Project(pulumi.CustomResource):
     @pulumi.getter(name="projectTemplateKey")
     def project_template_key(self) -> pulumi.Output[Optional[_builtins.str]]:
         """
-        Built-in template key, only used at creation. Changing it replaces the project.
+        Built-in template key, only used at creation. Changing it replaces the project, like projectTypeKey.
         """
         return pulumi.get(self, "project_template_key")
 
@@ -348,7 +348,7 @@ class Project(pulumi.CustomResource):
     @pulumi.getter(name="projectTypeKey")
     def project_type_key(self) -> pulumi.Output[_builtins.str]:
         """
-        software, service_desk, business or customer_service. Changing it replaces the project.
+        software, service_desk, business or customer_service. Changing it replaces the project, which needs enableUndo: false (Jira keeps a trashed project's key and name).
         """
         return pulumi.get(self, "project_type_key")
 

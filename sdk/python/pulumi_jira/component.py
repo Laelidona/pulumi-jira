@@ -27,7 +27,7 @@ class ComponentArgs:
         """
         The set of arguments for constructing a Component resource.
 
-        :param pulumi.Input[_builtins.str] project: Key of the project. Changing it replaces the component.
+        :param pulumi.Input[_builtins.str] project: Key or numeric id of the project. Prefer the id (project.id): a key rename then leaves the component alone. Moving the component to another project replaces it; switching between the key and the id of the same project does not.
         :param pulumi.Input[_builtins.str] assignee_type: PROJECT_DEFAULT, COMPONENT_LEAD, PROJECT_LEAD or UNASSIGNED.
         """
         pulumi.set(__self__, "name", name)
@@ -52,7 +52,7 @@ class ComponentArgs:
     @pulumi.getter
     def project(self) -> pulumi.Input[_builtins.str]:
         """
-        Key of the project. Changing it replaces the component.
+        Key or numeric id of the project. Prefer the id (project.id): a key rename then leaves the component alone. Moving the component to another project replaces it; switching between the key and the id of the same project does not.
         """
         return pulumi.get(self, "project")
 
@@ -109,7 +109,7 @@ class Component(pulumi.CustomResource):
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[_builtins.str] assignee_type: PROJECT_DEFAULT, COMPONENT_LEAD, PROJECT_LEAD or UNASSIGNED.
-        :param pulumi.Input[_builtins.str] project: Key of the project. Changing it replaces the component.
+        :param pulumi.Input[_builtins.str] project: Key or numeric id of the project. Prefer the id (project.id): a key rename then leaves the component alone. Moving the component to another project replaces it; switching between the key and the id of the same project does not.
         """
         ...
     @overload
@@ -158,8 +158,6 @@ class Component(pulumi.CustomResource):
             if project is None and not opts.urn:
                 raise TypeError("Missing required property 'project'")
             __props__.__dict__["project"] = project
-        replace_on_changes = pulumi.ResourceOptions(replace_on_changes=["project"])
-        opts = pulumi.ResourceOptions.merge(opts, replace_on_changes)
         super(Component, __self__).__init__(
             'jira:index:Component',
             resource_name,
@@ -222,7 +220,7 @@ class Component(pulumi.CustomResource):
     @pulumi.getter
     def project(self) -> pulumi.Output[_builtins.str]:
         """
-        Key of the project. Changing it replaces the component.
+        Key or numeric id of the project. Prefer the id (project.id): a key rename then leaves the component alone. Moving the component to another project replaces it; switching between the key and the id of the same project does not.
         """
         return pulumi.get(self, "project")
 
