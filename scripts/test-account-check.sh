@@ -22,6 +22,16 @@ for p in $PROTECTED_SITES; do
   [[ "$host" == "$p" ]] && die "$host is a protected (production) site; refusing."
 done
 
+# Calls below go to the cloud id through the gateway, never to the site URL: the
+# cloud id must be this site's and no protected site's.
+tenant_id() { curl -fsS "https://${1#https://}/_edge/tenant_info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["cloudId"])'; }
+site_id="$(tenant_id "$host")" || die "cannot resolve the cloud id of $host"
+[[ "$site_id" == "$JIRA_CLOUD_ID" ]] || die "cloudId $JIRA_CLOUD_ID in $VAULT_PATH is not the cloud id of $host ($site_id)"
+for p in $PROTECTED_SITES; do
+  protected_id="$(tenant_id "$p")" || die "cannot resolve the cloud id of protected site $p"
+  [[ "$protected_id" != "$site_id" ]] || die "$host has the cloud id of protected site $p; refusing."
+done
+
 echo "Site:     $JIRA_SITE_URL"
 echo "Cloud id: $JIRA_CLOUD_ID"
 echo "Account:  $JIRA_EMAIL"

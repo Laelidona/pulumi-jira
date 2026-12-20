@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -9,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/pulumi/pulumi-go-provider/infer"
+
+	"github.com/Laelidona/pulumi-jira/internal/jira"
 )
 
 // ---------------------------------------------------------------------------
@@ -94,9 +97,7 @@ func (*IssueType) Update(ctx context.Context, req infer.UpdateRequest[IssueTypeA
 		return infer.UpdateResponse[IssueTypeState]{Output: state}, nil
 	}
 	body := map[string]any{"name": req.Inputs.Name}
-	if req.Inputs.Description != nil {
-		body["description"] = *req.Inputs.Description
-	}
+	setOpt(body, "description", req.Inputs.Description, req.State.Description, "")
 	err := client(ctx).Do(ctx, http.MethodPut, "/issuetype/"+url.PathEscape(req.ID), nil, body, nil)
 	return infer.UpdateResponse[IssueTypeState]{Output: state}, err
 }
@@ -207,8 +208,9 @@ func (r *ProjectRole) Annotate(a infer.Annotator) {
 	a.Describe(r, "A project role definition (REST API v3 `/role`). Role actors are not managed here.")
 }
 
+// roleBody always sends a description: Jira's role update requires both fields.
 func roleBody(a ProjectRoleArgs) map[string]string {
-	b := map[string]string{"name": a.Name}
+	b := map[string]string{"name": a.Name, "description": ""}
 	if a.Description != nil {
 		b["description"] = *a.Description
 	}
@@ -288,11 +290,9 @@ func (r *Screen) Annotate(a infer.Annotator) {
 	a.Describe(r, "A screen (REST API v3 `/screens`). Add tabs with ScreenTab.")
 }
 
-func screenBody(a ScreenArgs) map[string]string {
-	b := map[string]string{"name": a.Name}
-	if a.Description != nil {
-		b["description"] = *a.Description
-	}
+func screenBody(a ScreenArgs, prev *string) map[string]any {
+	b := map[string]any{"name": a.Name}
+	setOpt(b, "description", a.Description, prev, "")
 	return b
 }
 
@@ -305,7 +305,7 @@ func (*Screen) Create(ctx context.Context, req infer.CreateRequest[ScreenArgs]) 
 	var out struct {
 		ID int64 `json:"id"`
 	}
-	if err := client(ctx).Do(ctx, http.MethodPost, "/screens", nil, screenBody(req.Inputs), &out); err != nil {
+	if err := client(ctx).Do(ctx, http.MethodPost, "/screens", nil, screenBody(req.Inputs, nil), &out); err != nil {
 		return infer.CreateResponse[ScreenState]{}, err
 	}
 	return infer.CreateResponse[ScreenState]{ID: strconv.FormatInt(out.ID, 10), Output: state}, nil
@@ -341,7 +341,7 @@ func (*Screen) Update(ctx context.Context, req infer.UpdateRequest[ScreenArgs, S
 	if req.DryRun {
 		return infer.UpdateResponse[ScreenState]{Output: state}, nil
 	}
-	err := client(ctx).Do(ctx, http.MethodPut, "/screens/"+url.PathEscape(req.ID), nil, screenBody(req.Inputs), nil)
+	err := client(ctx).Do(ctx, http.MethodPut, "/screens/"+url.PathEscape(req.ID), nil, screenBody(req.Inputs, req.State.Description), nil)
 	return infer.UpdateResponse[ScreenState]{Output: state}, err
 }
 
@@ -554,12 +554,8 @@ func (*CustomField) Update(ctx context.Context, req infer.UpdateRequest[CustomFi
 		return infer.UpdateResponse[CustomFieldState]{Output: state}, nil
 	}
 	body := map[string]any{"name": req.Inputs.Name}
-	if req.Inputs.SearcherKey != nil {
-		body["searcherKey"] = *req.Inputs.SearcherKey
-	}
-	if req.Inputs.Description != nil {
-		body["description"] = *req.Inputs.Description
-	}
+	setOpt(body, "searcherKey", req.Inputs.SearcherKey, req.State.SearcherKey, nil)
+	setOpt(body, "description", req.Inputs.Description, req.State.Description, "")
 	err := client(ctx).Do(ctx, http.MethodPut, "/field/"+url.PathEscape(req.ID), nil, body, nil)
 	return infer.UpdateResponse[CustomFieldState]{Output: state}, err
 }
@@ -598,14 +594,9 @@ func (r *Filter) Annotate(a infer.Annotator) {
 	a.Describe(r, "A saved filter (REST API v3 `/filter`), owned by the account behind the API token.")
 }
 
-func filterBody(a FilterArgs) map[string]any {
+func filterBody(a FilterArgs, prev *string) map[string]any {
 	b := map[string]any{"name": a.Name, "jql": a.JQL}
-	if a.Description != nil {
-		b["description"] = *a.Description
-	}
-	if a.Favourite != nil {
-		b["favourite"] = *a.Favourite
-	}
+	setOpt(b, "description", a.Description, prev, "")
 	return b
 }
 
@@ -618,13 +609,17 @@ func (*Filter) Create(ctx context.Context, req infer.CreateRequest[FilterArgs]) 
 	var out struct {
 		ID string `json:"id"`
 	}
-	if err := client(ctx).Do(ctx, http.MethodPost, "/filter", nil, filterBody(req.Inputs), &out); err != nil {
+	body := filterBody(req.Inputs, nil)
+	if req.Inputs.Favourite != nil {
+		body["favourite"] = *req.Inputs.Favourite
+	}
+	if err := client(ctx).Do(ctx, http.MethodPost, "/filter", nil, body, &out); err != nil {
 		return infer.CreateResponse[FilterState]{}, err
 	}
 	return infer.CreateResponse[FilterState]{ID: out.ID, Output: state}, nil
 }
 
-// Read refreshes the filter. Jira answers 400 for a filter that no longer exists.
+// Read refreshes the filter. Jira answers 404 for a filter that no longer exists.
 func (*Filter) Read(ctx context.Context, req infer.ReadRequest[FilterArgs, FilterState]) (infer.ReadResponse[FilterArgs, FilterState], error) {
 	var out struct {
 		Name        string `json:"name"`
@@ -633,7 +628,7 @@ func (*Filter) Read(ctx context.Context, req infer.ReadRequest[FilterArgs, Filte
 		Favourite   bool   `json:"favourite"`
 	}
 	if err := client(ctx).Do(ctx, http.MethodGet, "/filter/"+url.PathEscape(req.ID), nil, nil, &out); err != nil {
-		if isGone(err, http.StatusBadRequest) {
+		if isGone(err) {
 			return infer.ReadResponse[FilterArgs, FilterState]{}, nil
 		}
 		return infer.ReadResponse[FilterArgs, FilterState]{}, err
@@ -648,20 +643,45 @@ func (*Filter) Read(ctx context.Context, req infer.ReadRequest[FilterArgs, Filte
 	return infer.ReadResponse[FilterArgs, FilterState]{ID: req.ID, Inputs: args, State: FilterState{args}}, nil
 }
 
-// Update changes the filter.
+// Update changes the filter. Jira ignores favourite on this call, so a change of it
+// goes through the favourite endpoint.
 func (*Filter) Update(ctx context.Context, req infer.UpdateRequest[FilterArgs, FilterState]) (infer.UpdateResponse[FilterState], error) {
 	state := FilterState{req.Inputs}
 	if req.DryRun {
 		return infer.UpdateResponse[FilterState]{Output: state}, nil
 	}
-	err := client(ctx).Do(ctx, http.MethodPut, "/filter/"+url.PathEscape(req.ID), nil, filterBody(req.Inputs), nil)
-	return infer.UpdateResponse[FilterState]{Output: state}, err
+	c := client(ctx)
+	path := "/filter/" + url.PathEscape(req.ID)
+	if err := c.Do(ctx, http.MethodPut, path, nil, filterBody(req.Inputs, req.State.Description), nil); err != nil {
+		return infer.UpdateResponse[FilterState]{}, err
+	}
+	was := req.State.Favourite != nil && *req.State.Favourite
+	now := req.Inputs.Favourite != nil && *req.Inputs.Favourite
+	if was != now {
+		method := http.MethodDelete
+		if now {
+			method = http.MethodPut
+		}
+		if err := c.Do(ctx, method, path+"/favourite", nil, nil, nil); err != nil {
+			return infer.UpdateResponse[FilterState]{}, err
+		}
+	}
+	return infer.UpdateResponse[FilterState]{Output: state}, nil
 }
 
-// Delete removes the filter.
+// Delete removes the filter. Jira answers 400 both for a filter that is already gone
+// and for one a board still uses, so a 400 counts as gone only when a read says 404.
 func (*Filter) Delete(ctx context.Context, req infer.DeleteRequest[FilterState]) (infer.DeleteResponse, error) {
-	err := client(ctx).Do(ctx, http.MethodDelete, "/filter/"+url.PathEscape(req.ID), nil, nil, nil)
-	if isGone(err, http.StatusBadRequest) {
+	c := client(ctx)
+	path := "/filter/" + url.PathEscape(req.ID)
+	err := c.Do(ctx, http.MethodDelete, path, nil, nil, nil)
+	var apiErr *jira.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest {
+		if getErr := c.Do(ctx, http.MethodGet, path, nil, nil, nil); jira.IsNotFound(getErr) {
+			return infer.DeleteResponse{}, nil
+		}
+	}
+	if isGone(err) {
 		err = nil
 	}
 	return infer.DeleteResponse{}, err

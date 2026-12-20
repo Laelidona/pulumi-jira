@@ -30,7 +30,7 @@ class ProviderArgs:
 
         :param pulumi.Input[_builtins.str] api_gateway_url: Atlassian API gateway, used by the Forms and Automation APIs and by useApiGateway. Defaults to https://api.atlassian.com.
         :param pulumi.Input[_builtins.str] api_token: Atlassian API token. Falls back to JIRA_API_TOKEN.
-        :param pulumi.Input[_builtins.str] cloud_id: Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
+        :param pulumi.Input[_builtins.str] cloud_id: Site cloud id, used by useApiGateway, FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID. Read from the site's public /_edge/tenant_info, which a configured value must match.
         :param pulumi.Input[_builtins.str] email: Atlassian account email that owns the API token. Falls back to JIRA_EMAIL.
         :param pulumi.Input[_builtins.str] site_url: Jira Cloud site URL, for example https://example.atlassian.net. Falls back to JIRA_SITE_URL.
         :param pulumi.Input[_builtins.bool] use_api_gateway: Send Jira and JSM calls through <apiGatewayUrl>/ex/jira/<cloudId> instead of the site URL. Required for scoped API tokens, such as service account tokens. Falls back to JIRA_USE_API_GATEWAY=true.
@@ -76,7 +76,7 @@ class ProviderArgs:
     @pulumi.getter(name="cloudId")
     def cloud_id(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
+        Site cloud id, used by useApiGateway, FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID. Read from the site's public /_edge/tenant_info, which a configured value must match.
         """
         return pulumi.get(self, "cloud_id")
 
@@ -141,7 +141,7 @@ class Provider(pulumi.ProviderResource):
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[_builtins.str] api_gateway_url: Atlassian API gateway, used by the Forms and Automation APIs and by useApiGateway. Defaults to https://api.atlassian.com.
         :param pulumi.Input[_builtins.str] api_token: Atlassian API token. Falls back to JIRA_API_TOKEN.
-        :param pulumi.Input[_builtins.str] cloud_id: Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
+        :param pulumi.Input[_builtins.str] cloud_id: Site cloud id, used by useApiGateway, FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID. Read from the site's public /_edge/tenant_info, which a configured value must match.
         :param pulumi.Input[_builtins.str] email: Atlassian account email that owns the API token. Falls back to JIRA_EMAIL.
         :param pulumi.Input[_builtins.str] site_url: Jira Cloud site URL, for example https://example.atlassian.net. Falls back to JIRA_SITE_URL.
         :param pulumi.Input[_builtins.bool] use_api_gateway: Send Jira and JSM calls through <apiGatewayUrl>/ex/jira/<cloudId> instead of the site URL. Required for scoped API tokens, such as service account tokens. Falls back to JIRA_USE_API_GATEWAY=true.
@@ -219,7 +219,7 @@ class Provider(pulumi.ProviderResource):
     @pulumi.getter(name="cloudId")
     def cloud_id(self) -> pulumi.Output[Optional[_builtins.str]]:
         """
-        Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
+        Site cloud id, used by useApiGateway, FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID. Read from the site's public /_edge/tenant_info, which a configured value must match.
         """
         return pulumi.get(self, "cloud_id")
 

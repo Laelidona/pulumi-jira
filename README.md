@@ -8,22 +8,24 @@ Written in Go with [pulumi-go-provider](https://github.com/pulumi/pulumi-go-prov
 
 ## Resources
 
-Every resource in this table uses only documented, non-deprecated, non-experimental Jira Cloud REST API v3 endpoints with full create, read, update and delete. Lists read back from Jira keep your declared order when only Jira's ordering differs.
+Every resource in this table uses documented, non-deprecated Jira Cloud REST API v3 endpoints with full create, read, update and delete. One read is marked experimental by Atlassian: `Group` reads through `/group/bulk`, the only non-deprecated way to read a group by id. Lists read back from Jira keep your declared order when only Jira's ordering differs, and lists that are sets (issue types of a scheme, permission grants, context projects and issue types) do not show a diff when only their order changes.
+
+Removing an optional input clears that field in Jira (an empty description, no category, no release date, no lead…) instead of leaving the old value.
 
 | Resource | API | Notes |
 |---|---|---|
 | `ProjectCategory` | `/projectCategory` | |
-| `Project` | `/project` | Id is the numeric project id. `projectTypeKey` and `projectTemplateKey` force replacement. Delete moves the project to the trash unless `enableUndo` is false. |
-| `Component` | `/component` | `project` (key) forces replacement. |
-| `ProjectVersion` | `/version` | Delete uses `removeAndSwap` without moving issues. |
+| `Project` | `/project` | Id is the numeric project id. Delete moves the project to the trash unless `enableUndo` is false. `projectTypeKey` and `projectTemplateKey` force replacement, which deletes the old project first. Jira keeps a trashed project's key and name, so a replacement needs `enableUndo: false` already applied; preview fails with that advice otherwise. |
+| `Component` | `/component` | `project` takes the project key or id; prefer `project.id`. Moving to another project forces replacement; a key rename or switching between key and id of the same project does not. |
+| `ProjectVersion` | `/version` | Delete uses `removeAndSwap` without moving issues. Deleting needs Administer Projects in that project: a Jira administrator, even the project lead, must be in the project's Administrators role. |
 | `IssueType` | `/issuetype` | `hierarchyLevel` (0 standard, -1 sub-task) forces replacement. Optional `alternativeIssueTypeId` for delete. |
 | `Group` | `/group` | Id is the groupId. No rename in the API: a name change replaces the group. Membership is not managed. |
 | `ProjectRole` | `/role` | Role actors are not managed. |
 | `Screen` | `/screens` | |
 | `ScreenTab` | `/screens/{screenId}/tabs` | Id is `<screenId>/<tabId>`. Tab fields are not managed. |
 | `CustomField` | `/field` | `type` forces replacement. Delete moves the field to the trash (kept 60 days). Contexts and options are not managed. |
-| `Filter` | `/filter` | Owned by the API token's account. Share permissions are not managed. |
-| `Priority` | `/priority` | Delete runs as a Jira task; the provider polls `/task/{id}` until it completes. |
+| `Filter` | `/filter` | Owned by the API token's account. Share permissions are not managed. `favourite` goes through `/filter/{id}/favourite`. Delete fails, keeping the filter, when a board still uses it. |
+| `Priority` | `/priority` | Without `avatarId`, Jira's built-in medium icon is sent through `iconUrl`, which Atlassian announced it would retire; if Jira refuses it, the first system priority avatar is used. Delete first removes the priority from priority schemes and waits for both Jira tasks. |
 | `ScreenScheme` | `/screenscheme` | `defaultScreenId` plus optional view, edit and create screens. |
 | `IssueTypeScheme` | `/issuetypescheme` | `issueTypeIds` is updated by adding and removing types; display order is not managed. |
 | `PermissionScheme` | `/permissionscheme` | `permissions` is authoritative: every update replaces all grants. Holders are sent as `value` (ids), as Jira recommends. |
@@ -38,8 +40,8 @@ Only what Atlassian's public APIs can write. Create the service desk itself with
 | `ServiceDeskOrganization` | `/rest/servicedeskapi/organization` | No rename in the API: a name change replaces it. Members are not managed. |
 | `ServiceDeskOrganizationLink` | `/rest/servicedeskapi/servicedesk/{id}/organization` | Gives an organization access to a service desk. Id is `<serviceDeskId>/<organizationId>`. |
 | `RequestType` | `/rest/servicedeskapi/servicedesk/{id}/requesttype` | **Create and delete are experimental** in Atlassian's API (sent with `X-ExperimentalApi: opt-in`); delete works on company-managed projects only. No update call, so **any change recreates it** with a new id. A new request type is in no portal group, so customers only see it once an admin adds it to a group in the UI (`groupIds` output). |
-| `FormTemplate` | Forms API `/project/{project}/form` | Design and publishing settings as JSON strings. Refresh detects deletion, not edits in the form builder. Id is `<project>/<formId>`. |
-| `AutomationRule` | Automation API `/rest/v1/rule` | Rule as a JSON string (export one to start), `enabled` defaults to true. Refresh detects deletion and the enabled state, not builder edits. Delete disables the rule first. **Not verified against a real site:** the Automation API rejects scoped tokens, including service account tokens (`401 scope does not match`, Atlassian JRACLOUD-95867), so it needs a classic API token. |
+| `FormTemplate` | Forms API `/project/{project}/form` | Design and publishing settings as JSON strings. Refresh detects deletion, not edits in the form builder. Id is `<project>/<formId>`. `project` takes the key or id (prefer `project.id`); a key rename does not replace the template. |
+| `AutomationRule` | Automation API `/rest/v1/rule` | Rule as a JSON string (export one to start), `enabled` defaults to true. Refresh detects deletion and the enabled state, not builder edits. Delete disables the rule first. **Not verified against a real site:** the Automation API rejects scoped tokens, including service account tokens (`401 scope does not match`, Atlassian JRACLOUD-95867), so it needs a classic API token. Atlassian documents no 404 for a missing rule, so whether refresh and delete detect a rule deleted outside Pulumi is unverified. If the state call fails after the rule is created, the rule stays in the Pulumi state and the next update finishes it. |
 
 Still manual (no public write API): queues, SLAs and calendars, portal name/logo/announcement, request type groups and fields, email channel, approvals, canned responses. For on-call (teams, schedules, escalations) use Atlassian's official `atlassian-operations` Terraform provider.
 
@@ -50,7 +52,7 @@ Still manual (no public write API): queues, SLAs and calendars, portal name/logo
 | `jira:siteUrl` | `JIRA_SITE_URL` | e.g. `https://example.atlassian.net` |
 | `jira:email` | `JIRA_EMAIL` | Atlassian account that owns the token |
 | `jira:apiToken` | `JIRA_API_TOKEN` | Secret |
-| `jira:cloudId` | `JIRA_CLOUD_ID` | Only for `FormTemplate` and `AutomationRule`; read from the site's `/_edge/tenant_info` when unset |
+| `jira:cloudId` | `JIRA_CLOUD_ID` | For `useApiGateway`, `FormTemplate` and `AutomationRule`. Read from the site's public `/_edge/tenant_info`; a configured value must match it, so a stale id cannot send calls to another site |
 | `jira:apiGatewayUrl` | `JIRA_API_GATEWAY_URL` | Atlassian API gateway, default `https://api.atlassian.com` |
 | `jira:useApiGateway` | `JIRA_USE_API_GATEWAY=true` | Call Jira through `<gateway>/ex/jira/<cloudId>`. Required for scoped API tokens (service accounts) |
 
@@ -70,7 +72,7 @@ project = jira.Project(
     lead_account_id="<account id>",
     category_id=category.id,
 )
-jira.Component("billing", project=project.key, name="Billing")
+jira.Component("billing", project=project.id, name="Billing")
 ```
 
 Customer support desk:
@@ -131,9 +133,9 @@ Every merge to `main` that has user-facing changes releases automatically (`.git
 
 - The version comes from Conventional Commits since the last tag: `feat` gives a minor bump, `!` or `BREAKING CHANGE` a major one, anything else a patch.
 - The `[Unreleased]` section of `CHANGELOG.md` becomes the release notes. Commits with no user-facing change (docs, tests, CI only, with an empty `[Unreleased]`) do not release.
-- The release bot commits the changelog and pushes the `vX.Y.Z` tag. Its key is only available to the `release` environment, from `main`.
-- `make dist` builds `pulumi-resource-jira-vX.Y.Z-<os>-<arch>.tar.gz` for Linux, macOS and Windows (amd64 and arm64). Pulumi downloads these automatically.
-- The `pulumi_jira` Python wheel is attached to the release. Install it with `pip install <wheel URL from the release page>`.
+- A `build` job without secrets runs the tests and builds every release file first: `make dist` builds `pulumi-resource-jira-vX.Y.Z-<os>-<arch>.tar.gz` for Linux, macOS and Windows (amd64 and arm64), which Pulumi downloads automatically, and the `pulumi_jira` Python wheel. Install the wheel with `pip install <wheel URL from the release page>`.
+- A `publish` job then commits the changelog, pushes the `vX.Y.Z` tag with the release bot, and creates the GitHub release with those files. Only this job can use the bot's key (the `release` environment, from `main`), and it runs no Go, pip or downloaded code. A failed build leaves no tag behind.
+- Actions are pinned by commit, and the Pulumi CLI used for the SDK is pinned by version and SHA-256 (`.github/release/install_pulumi.sh`).
 
 Contributors only add bullets under `[Unreleased]` and use Conventional Commit messages. Never bump versions or tag by hand.
 

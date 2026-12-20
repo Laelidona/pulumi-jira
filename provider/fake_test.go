@@ -36,6 +36,17 @@ type fakeJira struct {
 	tenantCalls  int
 	gatewayCalls int
 	unschemed    map[string]bool
+	// pendingUnscheme holds priority removals that apply when their task completes.
+	pendingUnscheme map[string][]string
+	// projectAliases maps a previous project key to the project id, like Jira after a rename.
+	projectAliases map[string]string
+	// Failure switches.
+	cloudID         string
+	rejectIconURL   bool
+	dropProjectPost bool
+	failRuleState   bool
+	boardFilters    map[string]bool
+	taskNeverEnds   bool
 }
 
 // numeric collections answer ids as JSON numbers, like Jira does.
@@ -46,7 +57,8 @@ func newFakeJira(t *testing.T) (*fakeJira, string) {
 	f := &fakeJira{nextID: 10000, objects: map[string]map[string]map[string]any{}, tabs: map[string]map[string]string{},
 		schemeTypes: map[string][]string{}, contexts: map[string]map[string]any{}, taskPolls: map[string]int{},
 		orgs: map[string]string{}, deskOrgs: map[string][]string{}, requestTypes: map[string]map[string]any{},
-		forms: map[string]map[string]any{}, rules: map[string]map[string]any{}, unschemed: map[string]bool{}}
+		forms: map[string]map[string]any{}, rules: map[string]map[string]any{}, unschemed: map[string]bool{},
+		pendingUnscheme: map[string][]string{}, projectAliases: map[string]string{}, cloudID: "cloud-1", boardFilters: map[string]bool{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv.URL
@@ -127,7 +139,7 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/_edge/tenant_info":
 		f.tenantCalls++
-		writeJSON(w, http.StatusOK, map[string]any{"cloudId": "cloud-1"})
+		writeJSON(w, http.StatusOK, map[string]any{"cloudId": f.cloudID})
 		return
 	case strings.HasPrefix(r.URL.Path, "/rest/servicedeskapi/"):
 		f.serveJSM(w, r, strings.Split(strings.TrimPrefix(r.URL.Path, "/rest/servicedeskapi/"), "/"))
@@ -213,8 +225,12 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 	case coll == "task" && len(parts) == 2:
 		f.taskPolls[parts[1]]++
 		status := "RUNNING"
-		if f.taskPolls[parts[1]] >= 2 {
+		if f.taskPolls[parts[1]] >= 2 && !f.taskNeverEnds {
 			status = "COMPLETE"
+			for _, id := range f.pendingUnscheme[parts[1]] {
+				f.unschemed[id] = true
+			}
+			delete(f.pendingUnscheme, parts[1])
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": parts[1], "status": status})
 	// --- priority schemes: like Jira, every priority sits in the default scheme until removed.
@@ -233,11 +249,14 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"errors": map[string]any{"mappings": "in mappings required"}})
 			return
 		}
+		// Like Jira: 202 with a nested task; the removal only applies once it completes.
 		remove, _ := body["priorities"].(map[string]any)["remove"].(map[string]any)
+		task := f.newID()
 		for _, id := range remove["ids"].([]any) {
-			f.unschemed[strconv.Itoa(int(id.(float64)))] = true
+			f.pendingUnscheme[task] = append(f.pendingUnscheme[task], strconv.Itoa(int(id.(float64))))
 		}
-		w.WriteHeader(http.StatusNoContent)
+		writeJSON(w, http.StatusAccepted, map[string]any{"updated": map[string]any{"id": parts[1]},
+			"task": map[string]any{"id": task, "self": "https://x/rest/api/3/task/" + task, "status": "ENQUEUED"}})
 	case coll == "priority" && len(parts) == 2 && r.Method == http.MethodDelete:
 		if _, ok := store[parts[1]]; !ok {
 			notFound()
@@ -251,6 +270,91 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 		task := f.newID()
 		w.Header().Set("Location", "/rest/api/3/task/"+task)
 		writeJSON(w, http.StatusSeeOther, map[string]any{"id": task, "status": "ENQUEUED"})
+
+	// --- priorities need an icon; iconUrl can be switched off like Atlassian announced
+	case coll == "priority" && len(parts) == 1 && r.Method == http.MethodPost:
+		_, icon := body["iconUrl"]
+		_, avatar := body["avatarId"]
+		if icon && f.rejectIconURL {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"errors": map[string]any{"iconUrl": "The iconUrl is no longer supported."}})
+			return
+		}
+		if !icon && !avatar {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"errors": map[string]any{"iconUrl and avatarId": "The avatarId and iconUrl are both not provided."}})
+			return
+		}
+		id := f.newID()
+		store[id] = body
+		writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+	case coll == "avatar" && len(parts) == 3 && parts[1] == "priority" && parts[2] == "system":
+		writeJSON(w, http.StatusOK, map[string]any{"system": []any{map[string]any{"id": "10551"}, map[string]any{"id": "10552"}}})
+
+	// --- filters: like Jira, a missing filter answers 404 on read but 400 on delete,
+	// and so does a filter a board uses; the update call ignores favourite.
+	case coll == "filter" && len(parts) == 2 && r.Method == http.MethodDelete:
+		if _, ok := store[parts[1]]; !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"errorMessages": []string{"Filter does not currently exist."}})
+			return
+		}
+		if f.boardFilters[parts[1]] {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"errorMessages": []string{"The filter is used by a board."}})
+			return
+		}
+		delete(store, parts[1])
+		w.WriteHeader(http.StatusNoContent)
+	case coll == "filter" && len(parts) == 2 && r.Method == http.MethodPut:
+		b, ok := store[parts[1]]
+		if !ok {
+			notFound()
+			return
+		}
+		for k, v := range body {
+			if k != "favourite" {
+				b[k] = v
+			}
+		}
+		writeJSON(w, http.StatusOK, view(coll, parts[1], b))
+	case coll == "filter" && len(parts) == 3 && parts[2] == "favourite":
+		b, ok := store[parts[1]]
+		if !ok {
+			notFound()
+			return
+		}
+		b["favourite"] = r.Method == http.MethodPut
+		writeJSON(w, http.StatusOK, view(coll, parts[1], b))
+
+	// --- projects: read by id, key or previous key; ids are strings on read
+	case coll == "project" && len(parts) == 1 && r.Method == http.MethodPost:
+		id := f.newID()
+		store[id] = body
+		if f.dropProjectPost {
+			// Jira creates the project but the answer never arrives.
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			_ = conn.Close()
+			return
+		}
+		writeJSON(w, http.StatusCreated, view(coll, id, body))
+	case coll == "project" && len(parts) == 2 && r.Method == http.MethodGet:
+		id := f.projectID(parts[1])
+		if id == "" {
+			notFound()
+			return
+		}
+		out := view(coll, id, store[id])
+		out["id"] = id
+		writeJSON(w, http.StatusOK, out)
+
+	// --- components answer their project id too
+	case coll == "component" && len(parts) == 2 && r.Method == http.MethodGet:
+		b, ok := store[parts[1]]
+		if !ok {
+			notFound()
+			return
+		}
+		out := view(coll, parts[1], b)
+		n, _ := strconv.Atoi(f.projectID(b["project"].(string)))
+		out["projectId"] = n
+		writeJSON(w, http.StatusOK, out)
 
 	// --- list reads by ?id= (screen schemes, issue type schemes)
 	case (coll == "screenscheme" || coll == "issuetypescheme" || coll == "permissionscheme") && len(parts) == 1 && r.Method == http.MethodGet:
@@ -322,15 +426,39 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 		case http.MethodGet:
 			writeJSON(w, http.StatusOK, view(coll, parts[1], b))
 		case http.MethodPut:
-			if coll == "screenscheme" {
-				// Updates send screen ids as strings; Jira answers numbers.
-				for k, v := range body["screens"].(map[string]any) {
-					n, _ := strconv.Atoi(v.(string))
-					body["screens"].(map[string]any)[k] = float64(n)
-				}
+			if msg := putError(coll, body); msg != "" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"errorMessages": []string{msg}})
+				return
 			}
+			if coll == "screenscheme" {
+				// Updates send screen ids as strings; Jira answers numbers. A mapping
+				// left out is kept, null removes it.
+				screens, _ := b["screens"].(map[string]any)
+				for k, v := range body["screens"].(map[string]any) {
+					if v == nil {
+						delete(screens, k)
+						continue
+					}
+					n, _ := strconv.Atoi(v.(string))
+					screens[k] = float64(n)
+				}
+				delete(body, "screens")
+			}
+			if coll == "project" && body["key"] != nil && body["key"] != b["key"] {
+				f.projectAliases[b["key"].(string)] = parts[1]
+			}
+			// Like Jira, a field left out is kept.
 			for k, v := range body {
-				b[k] = v
+				switch {
+				case coll == "component" && k == "leadAccountId" && v == nil:
+					// Jira ignores null here; "" removes the lead.
+				case coll == "component" && k == "leadAccountId" && v == "",
+					coll == "project" && k == "categoryId" && v == float64(-1),
+					v == nil:
+					delete(b, k)
+				default:
+					b[k] = v
+				}
 			}
 			if coll == "field" {
 				w.WriteHeader(http.StatusNoContent)
@@ -344,6 +472,36 @@ func (f *fakeJira) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusTeapot)
 	}
+}
+
+// putError mirrors the update validation Jira does that the provider depends on.
+func putError(coll string, body map[string]any) string {
+	switch coll {
+	case "role":
+		if _, ok := body["description"]; !ok {
+			return "Role name and description must be provided."
+		}
+	case "version":
+		for _, k := range []string{"startDate", "releaseDate"} {
+			if body[k] == "" {
+				return "Invalid request payload. Refer to the REST API documentation and try again."
+			}
+		}
+	}
+	return ""
+}
+
+// projectID resolves a project id, key or previous key. Called with f.mu held.
+func (f *fakeJira) projectID(ref string) string {
+	if _, ok := f.objects["project"][ref]; ok {
+		return ref
+	}
+	for id, b := range f.objects["project"] {
+		if b["key"] == ref {
+			return id
+		}
+	}
+	return f.projectAliases[ref]
 }
 
 func (f *fakeJira) serveTabs(w http.ResponseWriter, r *http.Request, parts []string, body map[string]any, screens map[string]map[string]any) {
@@ -581,6 +739,10 @@ func (f *fakeJira) serveAutomation(w http.ResponseWriter, r *http.Request, parts
 	}
 	switch {
 	case len(parts) == 3 && parts[2] == "state":
+		if f.failRuleState {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"message": "boom"})
+			return
+		}
 		rule["state"] = body["value"]
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodPut:

@@ -2,12 +2,17 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 
+	p "github.com/pulumi/pulumi-go-provider"
 	"github.com/pulumi/pulumi-go-provider/infer"
+
+	"github.com/Laelidona/pulumi-jira/internal/jira"
 )
 
 // ---------------------------------------------------------------------------
@@ -75,7 +80,7 @@ func (*ProjectCategory) Update(ctx context.Context, req infer.UpdateRequest[Proj
 	if req.DryRun {
 		return infer.UpdateResponse[ProjectCategoryState]{Output: state}, nil
 	}
-	body := projectCategoryBody{Name: req.Inputs.Name, Description: req.Inputs.Description}
+	body := projectCategoryBody{Name: req.Inputs.Name, Description: orEmpty(req.Inputs.Description, req.State.Description)}
 	err := client(ctx).Do(ctx, http.MethodPut, "/projectCategory/"+url.PathEscape(req.ID), nil, body, nil)
 	return infer.UpdateResponse[ProjectCategoryState]{Output: state}, err
 }
@@ -122,36 +127,39 @@ func (r *Project) Annotate(a infer.Annotator) {
 
 // Annotate documents the inputs.
 func (a *ProjectArgs) Annotate(an infer.Annotator) {
-	an.Describe(&a.ProjectTypeKey, "software, service_desk, business or customer_service. Changing it replaces the project.")
-	an.Describe(&a.ProjectTemplateKey, "Built-in template key, only used at creation. Changing it replaces the project.")
+	an.Describe(&a.ProjectTypeKey, "software, service_desk, business or customer_service. Changing it replaces the project, which needs enableUndo: false (Jira keeps a trashed project's key and name).")
+	an.Describe(&a.ProjectTemplateKey, "Built-in template key, only used at creation. Changing it replaces the project, like projectTypeKey.")
 	an.Describe(&a.AssigneeType, "PROJECT_LEAD or UNASSIGNED.")
 	an.Describe(&a.CategoryID, "Id of a ProjectCategory.")
-	an.Describe(&a.EnableUndo, "On delete, move the project to the trash (default true) instead of deleting it permanently.")
+	an.Describe(&a.EnableUndo, "On delete, move the project to the trash (default true) instead of deleting it permanently. Jira keeps a trashed project's key and name for 60 days, so a project cannot be replaced while this is true.")
 }
 
-func (a ProjectArgs) body(create bool) map[string]any {
+// body is the create (prev nil) or update request. An update clears the optional
+// fields that were removed from the inputs.
+func (a ProjectArgs) body(prev *ProjectArgs) (map[string]any, error) {
 	b := map[string]any{"key": a.Key, "name": a.Name, "leadAccountId": a.LeadAccountID}
-	if create {
+	if prev == nil {
+		prev = &ProjectArgs{}
 		b["projectTypeKey"] = a.ProjectTypeKey
 		if a.ProjectTemplateKey != nil {
 			b["projectTemplateKey"] = *a.ProjectTemplateKey
 		}
 	}
-	if a.Description != nil {
-		b["description"] = *a.Description
-	}
-	if a.URL != nil {
-		b["url"] = *a.URL
-	}
+	setOpt(b, "description", a.Description, prev.Description, "")
+	setOpt(b, "url", a.URL, prev.URL, "")
 	if a.AssigneeType != nil {
 		b["assigneeType"] = *a.AssigneeType
 	}
 	if a.CategoryID != nil {
-		if id, err := strconv.ParseInt(*a.CategoryID, 10, 64); err == nil {
-			b["categoryId"] = id
+		id, err := strconv.ParseInt(*a.CategoryID, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("categoryId %q is not numeric", *a.CategoryID)
 		}
+		b["categoryId"] = id
+	} else if prev.CategoryID != nil {
+		b["categoryId"] = -1 // Jira's value for "no category"
 	}
-	return b
+	return b, nil
 }
 
 // Create creates the project.
@@ -160,13 +168,45 @@ func (*Project) Create(ctx context.Context, req infer.CreateRequest[ProjectArgs]
 	if req.DryRun {
 		return infer.CreateResponse[ProjectState]{Output: state}, nil
 	}
+	body, err := req.Inputs.body(nil)
+	if err != nil {
+		return infer.CreateResponse[ProjectState]{}, err
+	}
 	var out struct {
 		ID int64 `json:"id"`
 	}
-	if err := client(ctx).Do(ctx, http.MethodPost, "/project", nil, req.Inputs.body(true), &out); err != nil {
-		return infer.CreateResponse[ProjectState]{}, err
+	c := client(ctx)
+	if err := c.Do(ctx, http.MethodPost, "/project", nil, body, &out); err != nil {
+		var apiErr *jira.APIError
+		if errors.As(err, &apiErr) {
+			return infer.CreateResponse[ProjectState]{}, err
+		}
+		// No answer (timeout, dropped connection): Jira may still have created the
+		// project, which a retry would then collide with. Adopt it when it exists.
+		id, _, found, getErr := lookupProject(ctx, req.Inputs.Key)
+		if getErr != nil || !found {
+			return infer.CreateResponse[ProjectState]{}, err
+		}
+		return infer.CreateResponse[ProjectState]{ID: id, Output: state}, nil
 	}
 	return infer.CreateResponse[ProjectState]{ID: strconv.FormatInt(out.ID, 10), Output: state}, nil
+}
+
+// Diff replaces the project when its type or template changes. Jira keeps the key and
+// the name of a trashed project, so the old project is deleted first, and only when
+// enableUndo is false: a trashed project would block the new one and leave nothing.
+func (*Project) Diff(_ context.Context, req infer.DiffRequest[ProjectArgs, ProjectState]) (infer.DiffResponse, error) {
+	old, in := req.State.ProjectArgs, req.Inputs
+	diff := diffInputs(old, in, diffSpec{replace: []string{"projectTypeKey", "projectTemplateKey"}})
+	// Refuse only a known change: an unknown type is decided again at update time.
+	knownReplace := in.ProjectTypeKey != "" && in.ProjectTypeKey != old.ProjectTypeKey ||
+		!reflect.DeepEqual(in.ProjectTemplateKey, old.ProjectTemplateKey)
+	if knownReplace && (req.State.EnableUndo == nil || *req.State.EnableUndo) {
+		return infer.DiffResponse{}, fmt.Errorf("changing projectTypeKey or projectTemplateKey replaces project %s, "+
+			"but Jira keeps the key and name of a trashed project, so the new project could not be created: "+
+			"first set enableUndo: false and run an update (the old project is then deleted permanently), then change the type", req.State.Key)
+	}
+	return diffResponse(diff, true), nil
 }
 
 // Read refreshes the project.
@@ -219,7 +259,11 @@ func (*Project) Update(ctx context.Context, req infer.UpdateRequest[ProjectArgs,
 	if req.DryRun {
 		return infer.UpdateResponse[ProjectState]{Output: state}, nil
 	}
-	err := client(ctx).Do(ctx, http.MethodPut, "/project/"+url.PathEscape(req.ID), nil, req.Inputs.body(false), nil)
+	body, err := req.Inputs.body(&req.State.ProjectArgs)
+	if err != nil {
+		return infer.UpdateResponse[ProjectState]{}, err
+	}
+	err = client(ctx).Do(ctx, http.MethodPut, "/project/"+url.PathEscape(req.ID), nil, body, nil)
 	return infer.UpdateResponse[ProjectState]{Output: state}, err
 }
 
@@ -242,7 +286,7 @@ type Component struct{}
 
 // ComponentArgs are the inputs of a Component.
 type ComponentArgs struct {
-	Project       string  `pulumi:"project" provider:"replaceOnChanges"`
+	Project       string  `pulumi:"project"`
 	Name          string  `pulumi:"name"`
 	Description   *string `pulumi:"description,optional"`
 	LeadAccountID *string `pulumi:"leadAccountId,optional"`
@@ -262,21 +306,72 @@ func (r *Component) Annotate(a infer.Annotator) {
 
 // Annotate documents the inputs.
 func (a *ComponentArgs) Annotate(an infer.Annotator) {
-	an.Describe(&a.Project, "Key of the project. Changing it replaces the component.")
+	an.Describe(&a.Project, "Key or numeric id of the project. Prefer the id (project.id): a key rename then leaves the component alone. "+
+		"Moving the component to another project replaces it; switching between the key and the id of the same project does not.")
 	an.Describe(&a.AssigneeType, "PROJECT_DEFAULT, COMPONENT_LEAD, PROJECT_LEAD or UNASSIGNED.")
 }
 
-type componentBody struct {
-	ID            string  `json:"id,omitempty"`
-	Project       string  `json:"project,omitempty"`
-	Name          string  `json:"name"`
-	Description   *string `json:"description,omitempty"`
-	LeadAccountID *string `json:"leadAccountId,omitempty"`
-	AssigneeType  *string `json:"assigneeType,omitempty"`
+func isNumeric(s string) bool {
+	_, err := strconv.ParseInt(s, 10, 64)
+	return err == nil
 }
 
-func (a ComponentArgs) body() componentBody {
-	return componentBody{Project: a.Project, Name: a.Name, Description: a.Description, LeadAccountID: a.LeadAccountID, AssigneeType: a.AssigneeType}
+// lookupProject resolves a project key or id. Jira also answers for a project's
+// previous keys after a rename. found is false when no such project exists.
+func lookupProject(ctx context.Context, keyOrID string) (id, key string, found bool, err error) {
+	var out struct {
+		ID  string `json:"id"`
+		Key string `json:"key"`
+	}
+	if err := client(ctx).Do(ctx, http.MethodGet, "/project/"+url.PathEscape(keyOrID), nil, nil, &out); err != nil {
+		if jira.IsNotFound(err) {
+			return "", "", false, nil
+		}
+		return "", "", false, err
+	}
+	return out.ID, out.Key, true, nil
+}
+
+// sameProject reports whether two project references (keys or ids) name one project,
+// for example a key before and after a rename.
+func sameProject(ctx context.Context, a, b string) (bool, error) {
+	idA, _, okA, err := lookupProject(ctx, a)
+	if err != nil || !okA {
+		return false, err
+	}
+	idB, _, okB, err := lookupProject(ctx, b)
+	if err != nil || !okB {
+		return false, err
+	}
+	return idA == idB, nil
+}
+
+// projectDiff replaces on a project change unless both references name the same project.
+func projectDiff(ctx context.Context, diff map[string]p.PropertyDiff, old, new string) error {
+	if _, changed := diff["project"]; !changed || old == "" || new == "" {
+		return nil
+	}
+	same, err := sameProject(ctx, old, new)
+	if err != nil {
+		return err
+	}
+	if same {
+		diff["project"] = p.PropertyDiff{Kind: p.Update, InputDiff: true}
+	}
+	return nil
+}
+
+func (a ComponentArgs) body(prev *ComponentArgs) map[string]any {
+	b := map[string]any{"name": a.Name}
+	if prev == nil {
+		prev = &ComponentArgs{}
+	}
+	setOpt(b, "description", a.Description, prev.Description, "")
+	setOpt(b, "leadAccountId", a.LeadAccountID, prev.LeadAccountID, "") // Jira ignores null here
+	if a.AssigneeType != nil {
+		b["assigneeType"] = *a.AssigneeType
+	}
+	return b
 }
 
 // Create creates the component.
@@ -285,8 +380,22 @@ func (*Component) Create(ctx context.Context, req infer.CreateRequest[ComponentA
 	if req.DryRun {
 		return infer.CreateResponse[ComponentState]{Output: state}, nil
 	}
-	var out componentBody
-	if err := client(ctx).Do(ctx, http.MethodPost, "/component", nil, req.Inputs.body(), &out); err != nil {
+	body := req.Inputs.body(nil)
+	body["project"] = req.Inputs.Project
+	if isNumeric(req.Inputs.Project) { // Jira wants the key here
+		_, key, found, err := lookupProject(ctx, req.Inputs.Project)
+		if err != nil {
+			return infer.CreateResponse[ComponentState]{}, err
+		}
+		if !found {
+			return infer.CreateResponse[ComponentState]{}, fmt.Errorf("project %s not found", req.Inputs.Project)
+		}
+		body["project"] = key
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := client(ctx).Do(ctx, http.MethodPost, "/component", nil, body, &out); err != nil {
 		return infer.CreateResponse[ComponentState]{}, err
 	}
 	return infer.CreateResponse[ComponentState]{ID: out.ID, Output: state}, nil
@@ -296,6 +405,7 @@ func (*Component) Create(ctx context.Context, req infer.CreateRequest[ComponentA
 func (*Component) Read(ctx context.Context, req infer.ReadRequest[ComponentArgs, ComponentState]) (infer.ReadResponse[ComponentArgs, ComponentState], error) {
 	var out struct {
 		Project      string `json:"project"`
+		ProjectID    int64  `json:"projectId"`
 		Name         string `json:"name"`
 		Description  string `json:"description"`
 		AssigneeType string `json:"assigneeType"`
@@ -308,8 +418,12 @@ func (*Component) Read(ctx context.Context, req infer.ReadRequest[ComponentArgs,
 		return infer.ReadResponse[ComponentArgs, ComponentState]{}, err
 	}
 	prev := req.State.ComponentArgs
+	project := out.Project
+	if isNumeric(prev.Project) { // keep the form the program uses
+		project = strconv.FormatInt(out.ProjectID, 10)
+	}
 	args := ComponentArgs{
-		Project:       out.Project,
+		Project:       project,
 		Name:          out.Name,
 		Description:   refreshed(prev.Description, out.Description),
 		LeadAccountID: refreshed(prev.LeadAccountID, accountID(out.Lead)),
@@ -321,15 +435,23 @@ func (*Component) Read(ctx context.Context, req infer.ReadRequest[ComponentArgs,
 	return infer.ReadResponse[ComponentArgs, ComponentState]{ID: req.ID, Inputs: args, State: ComponentState{args}}, nil
 }
 
-// Update changes the component.
+// Diff replaces the component when it moves to another project, but not when the
+// project reference changes form or follows a key rename.
+func (*Component) Diff(ctx context.Context, req infer.DiffRequest[ComponentArgs, ComponentState]) (infer.DiffResponse, error) {
+	diff := diffInputs(req.State.ComponentArgs, req.Inputs, diffSpec{replace: []string{"project"}})
+	if err := projectDiff(ctx, diff, req.State.Project, req.Inputs.Project); err != nil {
+		return infer.DiffResponse{}, err
+	}
+	return diffResponse(diff, false), nil
+}
+
+// Update changes the component. The project cannot change here: Diff replaces instead.
 func (*Component) Update(ctx context.Context, req infer.UpdateRequest[ComponentArgs, ComponentState]) (infer.UpdateResponse[ComponentState], error) {
 	state := ComponentState{req.Inputs}
 	if req.DryRun {
 		return infer.UpdateResponse[ComponentState]{Output: state}, nil
 	}
-	body := req.Inputs.body()
-	body.Project = ""
-	err := client(ctx).Do(ctx, http.MethodPut, "/component/"+url.PathEscape(req.ID), nil, body, nil)
+	err := client(ctx).Do(ctx, http.MethodPut, "/component/"+url.PathEscape(req.ID), nil, req.Inputs.body(&req.State.ComponentArgs), nil)
 	return infer.UpdateResponse[ComponentState]{Output: state}, err
 }
 
@@ -377,39 +499,35 @@ func (a *ProjectVersionArgs) Annotate(an infer.Annotator) {
 	an.Describe(&a.ReleaseDate, "ISO 8601 date, for example 2027-02-28.")
 }
 
-func (a ProjectVersionArgs) body(create bool) (map[string]any, error) {
+// body is the create (prev nil) or update request. An update clears removed fields:
+// "" for the description, null for dates (Jira rejects ""), false for the flags.
+func (a ProjectVersionArgs) body(prev *ProjectVersionArgs) (map[string]any, error) {
 	b := map[string]any{"name": a.Name}
-	if create {
+	if prev == nil {
 		id, err := strconv.ParseInt(a.ProjectID, 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("projectId %q is not numeric: %w", a.ProjectID, err)
 		}
 		b["projectId"] = id
+		prev = &ProjectVersionArgs{}
 	}
-	if a.Description != nil {
-		b["description"] = *a.Description
-	}
-	if a.StartDate != nil {
-		b["startDate"] = *a.StartDate
-	}
-	if a.ReleaseDate != nil {
-		b["releaseDate"] = *a.ReleaseDate
-	}
-	if a.Released != nil {
-		b["released"] = *a.Released
-	}
-	if a.Archived != nil {
-		b["archived"] = *a.Archived
-	}
+	setOpt(b, "description", a.Description, prev.Description, "")
+	setOpt(b, "startDate", a.StartDate, prev.StartDate, nil)
+	setOpt(b, "releaseDate", a.ReleaseDate, prev.ReleaseDate, nil)
+	setOpt(b, "released", a.Released, prev.Released, false)
+	setOpt(b, "archived", a.Archived, prev.Archived, false)
 	return b, nil
 }
 
 // Create creates the version.
 func (*ProjectVersion) Create(ctx context.Context, req infer.CreateRequest[ProjectVersionArgs]) (infer.CreateResponse[ProjectVersionState], error) {
 	state := ProjectVersionState{req.Inputs}
-	body, err := req.Inputs.body(true)
-	if err != nil || req.DryRun {
-		return infer.CreateResponse[ProjectVersionState]{Output: state}, err
+	if req.DryRun {
+		return infer.CreateResponse[ProjectVersionState]{Output: state}, nil
+	}
+	body, err := req.Inputs.body(nil)
+	if err != nil {
+		return infer.CreateResponse[ProjectVersionState]{}, err
 	}
 	var out struct {
 		ID string `json:"id"`
@@ -453,9 +571,12 @@ func (*ProjectVersion) Read(ctx context.Context, req infer.ReadRequest[ProjectVe
 // Update changes the version.
 func (*ProjectVersion) Update(ctx context.Context, req infer.UpdateRequest[ProjectVersionArgs, ProjectVersionState]) (infer.UpdateResponse[ProjectVersionState], error) {
 	state := ProjectVersionState{req.Inputs}
-	body, err := req.Inputs.body(false)
-	if err != nil || req.DryRun {
-		return infer.UpdateResponse[ProjectVersionState]{Output: state}, err
+	if req.DryRun {
+		return infer.UpdateResponse[ProjectVersionState]{Output: state}, nil
+	}
+	body, err := req.Inputs.body(&req.State.ProjectVersionArgs)
+	if err != nil {
+		return infer.UpdateResponse[ProjectVersionState]{}, err
 	}
 	err = client(ctx).Do(ctx, http.MethodPut, "/version/"+url.PathEscape(req.ID), nil, body, nil)
 	return infer.UpdateResponse[ProjectVersionState]{Output: state}, err

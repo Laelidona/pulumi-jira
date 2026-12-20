@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `pulumi preview` no longer fails when an input comes from a resource not created yet (for example `ScreenScheme.defaultScreenId=screen.id`, `ProjectVersion.projectId`, `ServiceDeskOrganizationLink.organizationId`, `FormTemplate.design`, `AutomationRule.rule`) (TEST-1128).
+- Removing an optional input now clears it in Jira. Before, Jira kept the old value and every `pulumi up` showed the same diff again. This affects descriptions, `Project.url` and `categoryId`, `Component.leadAccountId`, `ProjectVersion` dates and flags, `CustomField.searcherKey`, `IssueTypeScheme.defaultIssueTypeId`, `Filter.favourite` and the view, edit and create screens of `ScreenScheme` (TEST-1128).
+- `Filter` delete no longer reports success for a filter a board still uses, and refresh only drops a filter that Jira reports as not found. `favourite` changes now reach Jira (TEST-1128).
+- `ProjectRole` updates always send a description, which Jira requires (TEST-1128).
+- `Priority` delete waits for the priority scheme update task before deleting, and falls back to a system avatar if Jira refuses the default icon URL (TEST-1128).
+- Waiting for a Jira task stops after 30 minutes (TEST-1128).
+- An `AutomationRule` whose state call fails after creation stays in the Pulumi state instead of being created again (TEST-1128).
+- Replacing a `Project` deletes the old one first and is refused at preview unless `enableUndo` is false, since Jira keeps a trashed project's key and name (TEST-1128).
+- `Component.project` and `FormTemplate.project` accept the project id, and a project key rename no longer replaces components and form templates (TEST-1128).
+- Reordering the issue types of an `IssueTypeScheme` or the grants of a `PermissionScheme` no longer shows a diff (TEST-1128).
+- A `Project` whose create answer is lost (timeout) is adopted instead of created twice (TEST-1128).
+- A configured `cloudId` must match the site's own cloud id, so a stale id cannot send gateway calls to another site; the acceptance tests and `test-account-check.sh` refuse a production cloud id too (TEST-1128).
+
+### Security
+
+- The release workflow builds and tests in a job without secrets; only the publish job holds the release bot key and it runs no third-party code. Archives and the wheel are built before the tag is pushed. Actions are pinned by commit and the Pulumi CLI by SHA-256 (TEST-1128).
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

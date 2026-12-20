@@ -26,7 +26,7 @@ Atlassian API token. Falls back to JIRA_API_TOKEN.
 
 cloudId: Optional[str]
 """
-Site cloud id, used by FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID, then to the site's /_edge/tenant_info.
+Site cloud id, used by useApiGateway, FormTemplate and AutomationRule. Falls back to JIRA_CLOUD_ID. Read from the site's public /_edge/tenant_info, which a configured value must match.
 """
 
 email: Optional[str]
